@@ -260,7 +260,7 @@ public final class L2tpIpsecEngine {
                 }
             }
             ppp.tick();
-            if (l2tp.closed) throw new IOException("Server closed the connection during login");
+            if (l2tp.closed) throw new IOException("Server closed the connection during login (" + l2tp.closeReason + ")");
         }
         if (ppp.authFailed) throw new AuthFailedException(ppp.failMsg);
         if (ppp.failed) throw new IOException(ppp.failMsg);

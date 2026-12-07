@@ -19,6 +19,7 @@ public final class L2tp {
 
     private int lTid, lSid, pTid, pSid, ns, nr;
     public volatile boolean closed;
+    public volatile String closeReason = "";
 
     public static Msg parse(byte[] d) {
         if (d.length < 6) return null;
@@ -52,6 +53,17 @@ public final class L2tp {
             off += len;
         }
         return m;
+    }
+
+    /** Human readable form of a Result Code AVP (result, error, optional text). */
+    static String describe(byte[] rc) {
+        if (rc == null || rc.length < 2) return "no reason given";
+        StringBuilder sb = new StringBuilder("result " + Bytes.u16(rc, 0));
+        if (rc.length >= 4) sb.append(", error ").append(Bytes.u16(rc, 2));
+        if (rc.length > 4) {
+            try { sb.append(", message: ").append(new String(rc, 4, rc.length - 4, "UTF-8")); } catch (Exception e) { /* ignore */ }
+        }
+        return sb.toString();
     }
 
     private static byte[] avp(int attr, byte[] val) {
@@ -90,8 +102,8 @@ public final class L2tp {
             if (m.ns == nr) nr = (nr + 1) & 0xFFFF;
             tx.send(zlb());
         }
-        if (m.type == 4) { NetLog.d("L2TP: server closed the tunnel (StopCCN)"); closed = true; }
-        if (m.type == 14) { NetLog.d("L2TP: server closed the session (CDN)"); closed = true; }
+        if (m.type == 4) { closeReason = "StopCCN, " + describe(m.avps.get(1)); NetLog.d("L2TP: server closed the tunnel (" + closeReason + ")"); closed = true; }
+        if (m.type == 14) { closeReason = "CDN, " + describe(m.avps.get(1)); NetLog.d("L2TP: server closed the session (" + closeReason + ")"); closed = true; }
     }
 
     private Msg waitType(Rx rx, Tx tx, int type, byte[] resend, int tries, String err) throws Exception {
@@ -109,8 +121,7 @@ public final class L2tp {
                 }
                 if (m.type == 4 || m.type == 14) {
                     byte[] rc = m.avps.get(1);
-                    throw new IOException("L2TP: server refused (" + (m.type == 4 ? "StopCCN" : "CDN")
-                            + (rc != null && rc.length >= 4 ? ", result " + Bytes.u16(rc, 0) + ", error " + Bytes.u16(rc, 2) : "") + ")");
+                    throw new IOException("L2TP: server refused (" + (m.type == 4 ? "StopCCN, " : "CDN, ") + describe(rc) + ")");
                 }
             }
             NetLog.d("L2TP: no reply, retry " + (i + 1));

@@ -50,7 +50,44 @@ public final class Ppp {
         return Bytes.concat(new byte[]{(byte) 0xFF, 0x03, 0x00, 0x21}, ip);
     }
 
+    private static String pname(int proto) {
+        switch (proto) {
+            case 0xC021: return "LCP"; case 0xC023: return "PAP"; case 0xC223: return "CHAP";
+            case 0x8021: return "IPCP"; case 0x80FD: return "CCP"; case 0x8057: return "IPV6CP";
+            default: return String.format("0x%04X", proto);
+        }
+    }
+    private static String cname(int proto, int code) {
+        if (proto == 0xC223) {
+            switch (code) { case 1: return "Challenge"; case 2: return "Response"; case 3: return "Success"; case 4: return "Failure"; default: break; }
+        } else if (proto == 0xC023) {
+            switch (code) { case 1: return "AuthRequest"; case 2: return "AuthAck"; case 3: return "AuthNak"; default: break; }
+        } else {
+            switch (code) {
+                case 1: return "ConfReq"; case 2: return "ConfAck"; case 3: return "ConfNak"; case 4: return "ConfRej";
+                case 5: return "TermReq"; case 6: return "TermAck"; case 7: return "CodeRej"; case 8: return "ProtoRej";
+                case 9: return "EchoReq"; case 10: return "EchoRep"; default: break;
+            }
+        }
+        return "code" + code;
+    }
+    private static String optTypes(byte[] d, int len) {
+        StringBuilder sb = new StringBuilder();
+        for (int o = 4; o + 2 <= len; ) {
+            int t = Bytes.u8(d, o), l = Bytes.u8(d, o + 1);
+            if (l < 2) break;
+            sb.append(t).append(' ');
+            o += l;
+        }
+        return sb.toString().trim();
+    }
+    private static String text(byte[] d, int from, int len) {
+        try { return len > from ? new String(d, from, len - from, "UTF-8") : ""; } catch (Exception e) { return ""; }
+    }
+
     private void send(int proto, int code, int id, byte[] data) throws IOException {
+        if (!(proto == 0xC021 && (code == 9 || code == 10)))
+            NetLog.d("PPP tx " + pname(proto) + " " + cname(proto, code));
         byte[] pkt = new Bytes.W().u8(code).u8(id).u16(4 + data.length).bytes(data).out();
         tx.send(Bytes.concat(new byte[]{(byte) 0xFF, 0x03}, Bytes.be16(proto), pkt));
     }
@@ -76,6 +113,18 @@ public final class Ppp {
     public void handle(byte[] frame) throws IOException {
         int proto = proto(frame);
         byte[] d = payload(frame);
+        if (proto != 0x0021 && d.length >= 4) {
+            int c = Bytes.u8(d, 0), ln = Math.min(Bytes.u16(d, 2), d.length);
+            if (!(proto == 0xC021 && (c == 9 || c == 10))) {
+                String extra = "";
+                if ((proto == 0xC021 || proto == 0x8021) && c >= 1 && c <= 4) extra = " [options: " + optTypes(d, ln) + "]";
+                else if (c == 5 || (proto == 0xC223 && c >= 3) || (proto == 0xC023 && c == 3)) extra = " \"" + text(d, proto == 0xC023 ? 5 : 4, ln) + "\"";
+                else if (proto == 0xC021 && c == 8 && ln >= 6) extra = " [rejected " + pname(Bytes.u16(d, 4)) + "]";
+                NetLog.d("PPP rx " + pname(proto) + " " + cname(proto, c) + extra);
+            }
+        } else if (proto != 0x0021 && proto >= 0) {
+            NetLog.d("PPP rx " + pname(proto) + " (short)");
+        }
         switch (proto) {
             case 0xC021: lcp(d); break;
             case 0xC023: pap(d); break;
