@@ -3,6 +3,7 @@ package com.vpnstar.app
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.content.Context
 import android.content.Intent
@@ -59,14 +60,16 @@ fun Root(ctx: Context) {
 @Composable
 fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
     val s = remember { Prefs.load(ctx) }
-    var user by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf(Creds.user(ctx)) }
+    var pass by remember { mutableStateOf(Creds.pass(ctx)) }
+    var saveLogin by remember { mutableStateOf(Creds.remember(ctx)) }
     var proto by remember { mutableStateOf(s.defaultProto) }
     var country by remember { mutableStateOf(s.country) }
     val state by StarVpnService.state.collectAsState()
     val lines by AppLog.lines.collectAsState()
 
     fun start() {
+        Creds.save(ctx, saveLogin, user, pass)
         ctx.startService(Intent(ctx, StarVpnService::class.java)
             .putExtra("user", user).putExtra("pass", pass).putExtra("proto", proto.name))
     }
@@ -93,6 +96,10 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
             label = { Text(stringResource(R.string.password)) },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = saveLogin, onCheckedChange = { saveLogin = it })
+            Text(stringResource(R.string.remember_login))
+        }
         CountryPicker(country) { country = it; Prefs.save(ctx, Prefs.load(ctx).copy(country = it)) }
         Text(stringResource(R.string.protocol), style = MaterialTheme.typography.titleMedium)
         Proto.values().forEach { p ->
@@ -127,7 +134,20 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
         }))
         if (state == VpnState.ERROR && lines.isNotEmpty())
             Text(lines.last(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+
+        HorizontalDivider()
+        Text(stringResource(R.string.get_account), style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = { openUrl(ctx, Links.WEBSITE) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.website) + ": " + Links.WEBSITE)
+        }
+        TextButton(onClick = { openUrl(ctx, Links.BOT) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.telegram_bot) + ": " + Links.BOT)
+        }
     }
+}
+
+fun openUrl(ctx: Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
 }
 
 @Composable
