@@ -31,4 +31,6 @@
     <string name="kill_switch">Kill switch</string>
     <string name="kill_switch_hint">Blocks the internet for all apps while the VPN is connecting, reconnecting or dropped. It is released when you disconnect or when reconnecting gives up. For the strongest protection also enable \"Always-on VPN\" and \"Block connections without VPN\" in Android\'s VPN settings.</string>
     <string name="system_vpn_settings">Android VPN settings</string>
+    <string name="battery_opt">Battery optimization settings</string>
+    <string name="battery_hint">To keep the VPN alive in the background, set VPN STAR to \"Unrestricted\" (not optimized) in the battery settings.</string>
 </resources>

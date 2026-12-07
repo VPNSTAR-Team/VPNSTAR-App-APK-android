@@ -1,6 +1,9 @@
 package com.vpnstar.app
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
@@ -34,6 +37,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (AppCompatDelegate.getApplicationLocales().isEmpty)   // Persian by default
             AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("fa"))
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Root(this) } } }
     }
 }
@@ -174,6 +180,10 @@ fun SettingsScreen(ctx: Context, back: () -> Unit) {
             runCatching { ctx.startActivity(Intent("android.settings.VPN_SETTINGS")) }
                 .onFailure { runCatching { ctx.startActivity(Intent("android.net.vpn.SETTINGS")) } }
         }) { Text(stringResource(R.string.system_vpn_settings)) }
+        Text(stringResource(R.string.battery_hint), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = {
+            runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }) { Text(stringResource(R.string.battery_opt)) }
         Text(stringResource(R.string.default_protocol), style = MaterialTheme.typography.titleMedium)
         Proto.values().forEach { p ->
             Row(verticalAlignment = Alignment.CenterVertically) {

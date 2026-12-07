@@ -30,6 +30,9 @@ public final class Ppp {
         this.tx = tx; this.user = user; this.pass = pass; this.wantMru = mru; this.ourMru = mru;
     }
 
+    private int echoId = 0;
+    public void sendEcho() throws IOException { send(0xC021, 9, ++echoId & 0xFF, Bytes.be32(magic)); }
+
     public boolean ipcpUp() { return ipcpOurAcked && ipcpPeerAcked; }
     public boolean lcpUp() { return ourLcpAcked && peerLcpAcked; }
 

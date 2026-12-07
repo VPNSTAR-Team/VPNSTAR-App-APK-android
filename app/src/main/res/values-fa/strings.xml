@@ -31,4 +31,6 @@
     <string name="kill_switch">قطع‌کننده‌ی اضطراری (Kill Switch)</string>
     <string name="kill_switch_hint">هنگام اتصال، اتصال مجدد یا قطع ناگهانی VPN، اینترنت همه‌ی برنامه‌ها را مسدود می‌کند تا ترافیک بدون VPN ارسال نشود. با قطع اتصال توسط شما یا پایان تلاش‌های اتصال مجدد، مسدودسازی برداشته می‌شود. برای محافظت قوی‌تر، گزینه‌های «Always-on VPN» و «Block connections without VPN» را هم در تنظیمات VPN اندروید فعال کنید.</string>
     <string name="system_vpn_settings">تنظیمات VPN اندروید</string>
+    <string name="battery_opt">تنظیمات بهینه‌سازی باتری</string>
+    <string name="battery_hint">برای پایدار ماندن VPN در پس‌زمینه، VPN STAR را روی حالت «بدون محدودیت» یا «بهینه‌سازی نشود» بگذارید.</string>
 </resources>

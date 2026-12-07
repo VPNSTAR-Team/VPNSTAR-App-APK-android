@@ -1,6 +1,13 @@
 package com.vpnstar.app
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import com.vpnstar.app.net.AuthFailedException
@@ -17,6 +24,8 @@ class StarVpnService : VpnService() {
     companion object {
         val state = MutableStateFlow(VpnState.IDLE)
         const val ACTION_STOP = "stop"
+        private const val CHANNEL = "vpnstar"
+        private const val NOTIF_ID = 1
         private const val AUTH_RETRY_WINDOW_MS = 120_000L   // old session may linger on the server for ~2 min
         private const val AUTH_RETRY_DELAY_MS = 5_000L
     }
@@ -36,8 +45,34 @@ class StarVpnService : VpnService() {
         val pass = intent?.getStringExtra("pass").orEmpty()
         userStop = false
         state.value = VpnState.CONNECTING
+        goForeground(getString(R.string.st_connecting))
         worker = Thread { runLoop(proto, user, pass, s) }.also { it.start() }
         return START_NOT_STICKY
+    }
+
+    private fun buildNotif(text: String): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
+        val stop = PendingIntent.getService(this, 1, Intent(this, StarVpnService::class.java).setAction(ACTION_STOP), flags)
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_vpn).setContentTitle("VPN STAR").setContentText(text)
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(0, getString(R.string.disconnect), stop).build()
+    }
+
+    private fun goForeground(text: String) {
+        runCatching {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26)
+                nm.createNotificationChannel(NotificationChannel(CHANNEL, "VPN", NotificationManager.IMPORTANCE_LOW))
+            val n = buildNotif(text)
+            if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(NOTIF_ID, n)
+        }.onFailure { AppLog.d("Foreground notification failed: ${it.message}") }
+    }
+
+    private fun updateNotif(text: String) {
+        runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotif(text)) }
     }
 
     /**
@@ -70,13 +105,14 @@ class StarVpnService : VpnService() {
                 dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu
             }
             val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
-            val b = Builder().setSession("VPN STAR").setMtu(res.mtu)
+            val b = Builder().setSession("VPN STAR").setMtu(res.mtu).setBlocking(true)
                 .addAddress(res.ip, 32).addRoute("0.0.0.0", 0)
             res.dns.forEach { b.addDnsServer(it) }
             runCatching { b.addAddress("fd00:7a:7a::1", 128).addRoute("::", 0) }   // block IPv6 leaks
             tun = b.establish() ?: throw IOException("VPN permission was revoked")
             releaseBlock()
             state.value = VpnState.CONNECTED
+            updateNotif(getString(R.string.st_connected) + " • " + host)
             onUp()
             eng.pump(FileInputStream(tun!!.fileDescriptor), FileOutputStream(tun!!.fileDescriptor))
         } finally {
@@ -114,7 +150,7 @@ class StarVpnService : VpnService() {
                     AppLog.d("Error: ${e.message}")
                 } catch (e: Exception) {
                     AppLog.d("Error: ${e.message ?: e}")
-                    if (!userStop && i < hosts.lastIndex) AppLog.d("Trying backup server")
+                    if (!userStop && !connected && i < hosts.lastIndex) AppLog.d("Trying backup server")
                 }
                 if (connected || authFailed) break      // backup server is only for "cannot connect"
             }
@@ -139,11 +175,12 @@ class StarVpnService : VpnService() {
                 sleepOrStop(backoff)
                 backoff = minOf(backoff * 2, 15_000L)
             }
-            if (!userStop) state.value = VpnState.CONNECTING
+            if (!userStop) { state.value = VpnState.CONNECTING; updateNotif(getString(R.string.st_connecting)) }
         }
         releaseBlock()      // never leave the user without internet once we have given up
         if (failed.isNotEmpty()) { AppLog.d("Stopped: $failed"); state.value = VpnState.ERROR }
         else state.value = VpnState.IDLE
+        runCatching { stopForeground(true) }
         stopSelf()
     }
 
@@ -158,6 +195,8 @@ class StarVpnService : VpnService() {
         runCatching { tun?.close() }
         releaseBlock()
         state.value = VpnState.IDLE
+        runCatching { stopForeground(true) }
+        stopSelf()
     }
 
     override fun onRevoke() = stopVpn()

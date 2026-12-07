@@ -48,6 +48,7 @@ public final class L2tpIpsecEngine {
     private int lifetime = 3600;
     private Ike.Io io4500;
     private final Object sendLock = new Object();
+    private volatile long lastRx = System.currentTimeMillis();
 
     // ------------------------------------------------------------------ plumbing
 
@@ -95,12 +96,14 @@ public final class L2tpIpsecEngine {
                 int n = p.getLength();
                 if (n < 8) continue;
                 if (buf[0] == 0 && buf[1] == 0 && buf[2] == 0 && buf[3] == 0) {
+                    lastRx = System.currentTimeMillis();
                     ikeQ.offer(Arrays.copyOfRange(buf, 4, n));
                 } else {
                     Esp sa = inSas.get(Bytes.u32(buf, 0));
                     if (sa == null) continue;
                     byte[] inner = sa.decrypt(Arrays.copyOfRange(buf, 0, n));
                     if (inner == null || inner.length < 8) continue;
+                    lastRx = System.currentTimeMillis();
                     l2tpQ.offer(Arrays.copyOfRange(inner, 8, inner.length));
                 }
             } catch (PortUnreachableException e) {
@@ -279,29 +282,44 @@ public final class L2tpIpsecEngine {
 
     /** Blocks until the connection ends. */
     public void pump(final InputStream tunIn, final OutputStream tunOut) throws Exception {
+        lastRx = System.currentTimeMillis();
         Thread reader = new Thread(new Runnable() {
             public void run() {
                 byte[] buf = new byte[4096];
-                try {
-                    while (running) {
+                while (running) {
+                    try {
                         int n = tunIn.read(buf);
-                        if (n < 0) break;
+                        if (n < 0) { NetLog.d("tun closed"); break; }
                         if (n == 0) continue;
                         if ((buf[0] & 0xF0) != 0x40) continue;  // IPv4 only
                         l2tpTx.send(l2tp.dataMessage(Ppp.ipFrame(Arrays.copyOfRange(buf, 0, n))));
+                    } catch (IOException e) {
+                        String m = String.valueOf(e.getMessage());
+                        if (running && (m.contains("EAGAIN") || m.contains("EWOULDBLOCK"))) {
+                            try { Thread.sleep(10); } catch (InterruptedException ie) { break; }
+                            continue;
+                        }
+                        if (running) NetLog.d("tun/network write ended: " + m);
+                        break;
                     }
-                } catch (IOException e) {
-                    if (running) NetLog.d("tun read ended: " + e.getMessage());
-                } finally { running = false; }
+                }
+                running = false;
             }
         }, "vpnstar-tun");
         reader.setDaemon(true);
         reader.start();
 
+        long nextEcho = System.currentTimeMillis() + 10000;
+        String reason = "stopped";
         while (running) {
             byte[] m = l2tpQ.poll(1000, TimeUnit.MILLISECONDS);
+            long now = System.currentTimeMillis();
+            if (now >= nextEcho) { ppp.sendEcho(); nextEcho = now + 10000; }
+            if (now - lastRx > 30000) { reason = "no response from server for 30 s"; break; }
             if (m == null) {
-                if (ike.peerDeleted || l2tp.closed || ppp.closed) break;
+                if (ike.peerDeleted) { reason = "server deleted the IPsec session"; break; }
+                if (l2tp.closed) { reason = "server closed the L2TP session"; break; }
+                if (ppp.closed) { reason = "server closed the PPP link"; break; }
                 continue;
             }
             L2tp.Msg msg = L2tp.parse(m);
@@ -312,8 +330,12 @@ public final class L2tpIpsecEngine {
                 if (Ppp.proto(msg.payload) == 0x0021) tunOut.write(Ppp.payload(msg.payload));
                 else ppp.handle(msg.payload);
             }
-            if (l2tp.closed || ppp.closed || ike.peerDeleted) break;
+            if (l2tp.closed) { reason = "server closed the L2TP session"; break; }
+            if (ppp.closed) { reason = "server closed the PPP link"; break; }
+            if (ike.peerDeleted) { reason = "server deleted the IPsec session"; break; }
         }
+        if (!running) reason = "network or tunnel closed";
+        NetLog.d("Connection ended: " + reason);
         running = false;
     }
 
