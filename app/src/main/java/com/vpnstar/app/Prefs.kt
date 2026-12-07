@@ -1,0 +1,47 @@
+package com.vpnstar.app
+
+import android.content.Context
+
+enum class Proto(val label: String, val ready: Boolean, val emergency: Boolean = false) {
+    L2TP("L2TP/IPsec", true), SSTP("SSTP", false), PPTP("PPTP", false, emergency = true)
+}
+
+data class AppSettings(
+    val server: String = "",                 // manual override; empty = use country/smart servers
+    val country: String = Countries.SMART,
+    val domain1: String = "vipshopstar.com",
+    val domain2: String = "vpshopstar.com",
+    val mtu: Int = 1200,
+    val dns1: String = "",
+    val dns2: String = "",
+    val psk: String = "vpnstar",
+    val autoReconnect: Boolean = true,
+    val killSwitch: Boolean = false,
+    val defaultProto: Proto = Proto.L2TP,
+)
+
+object Prefs {
+    private fun sp(c: Context) = c.getSharedPreferences("vpnstar", Context.MODE_PRIVATE)
+    fun load(c: Context): AppSettings = sp(c).let {
+        val d = AppSettings()
+        AppSettings(
+            server = it.getString("server", d.server)!!,
+            country = it.getString("country", d.country)!!,
+            domain1 = it.getString("d1", d.domain1)!!,
+            domain2 = it.getString("d2", d.domain2)!!,
+            mtu = it.getInt("mtu", d.mtu),
+            dns1 = it.getString("dns1", d.dns1)!!,
+            dns2 = it.getString("dns2", d.dns2)!!,
+            psk = it.getString("psk", d.psk)!!,
+            autoReconnect = it.getBoolean("auto", d.autoReconnect),
+            killSwitch = it.getBoolean("kill", d.killSwitch),
+            defaultProto = runCatching { Proto.valueOf(it.getString("proto", d.defaultProto.name)!!) }.getOrDefault(d.defaultProto),
+        )
+    }
+    fun save(c: Context, s: AppSettings) = sp(c).edit()
+        .putString("server", s.server).putString("country", s.country)
+        .putString("d1", s.domain1).putString("d2", s.domain2)
+        .putInt("mtu", s.mtu).putString("dns1", s.dns1).putString("dns2", s.dns2)
+        .putString("psk", s.psk).putBoolean("auto", s.autoReconnect).putBoolean("kill", s.killSwitch)
+        .putString("proto", s.defaultProto.name).apply()
+}

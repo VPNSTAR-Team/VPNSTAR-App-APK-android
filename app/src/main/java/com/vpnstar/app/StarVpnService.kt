@@ -1,0 +1,165 @@
+package com.vpnstar.app
+
+import android.content.Intent
+import android.net.VpnService
+import android.os.ParcelFileDescriptor
+import com.vpnstar.app.net.AuthFailedException
+import com.vpnstar.app.net.L2tpIpsecEngine
+import com.vpnstar.app.net.NetLog
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+
+enum class VpnState { IDLE, CONNECTING, CONNECTED, ERROR }
+
+class StarVpnService : VpnService() {
+    companion object {
+        val state = MutableStateFlow(VpnState.IDLE)
+        const val ACTION_STOP = "stop"
+        private const val AUTH_RETRY_WINDOW_MS = 120_000L   // old session may linger on the server for ~2 min
+        private const val AUTH_RETRY_DELAY_MS = 5_000L
+    }
+
+    private var tun: ParcelFileDescriptor? = null
+    private var engine: L2tpIpsecEngine? = null
+    private var blockTun: ParcelFileDescriptor? = null   // kill switch: traffic sink while no tunnel is up
+    @Volatile private var worker: Thread? = null
+    @Volatile private var userStop = false
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { stopVpn(); return START_NOT_STICKY }
+        if (worker?.isAlive == true) return START_NOT_STICKY
+        val s = Prefs.load(this)
+        val proto = runCatching { Proto.valueOf(intent?.getStringExtra("proto") ?: "") }.getOrDefault(s.defaultProto)
+        val user = intent?.getStringExtra("user").orEmpty()
+        val pass = intent?.getStringExtra("pass").orEmpty()
+        userStop = false
+        state.value = VpnState.CONNECTING
+        worker = Thread { runLoop(proto, user, pass, s) }.also { it.start() }
+        return START_NOT_STICKY
+    }
+
+    /**
+     * Kill switch: an interface that routes everything into a dead end. Our own app is excluded so
+     * it can still resolve the server name and connect; every other app has no network until the
+     * real tunnel replaces this interface.
+     */
+    private fun engageBlock() {
+        if (blockTun != null) return
+        runCatching {
+            val b = Builder().setSession("VPN STAR (kill switch)").addAddress("10.255.255.1", 32).addRoute("0.0.0.0", 0)
+            runCatching { b.addAddress("fd00:7a:7b::1", 128).addRoute("::", 0) }
+            runCatching { b.addDisallowedApplication(packageName) }
+            blockTun = b.establish()
+            AppLog.d("Kill switch active")
+        }.onFailure { AppLog.d("Kill switch could not start: ${it.message}") }
+    }
+
+    private fun releaseBlock() {
+        runCatching { blockTun?.close() }
+        blockTun = null
+    }
+
+    /** One connection attempt to one host. Returns normally only after the connection ended. */
+    private fun connectOnce(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit) {
+        val eng = L2tpIpsecEngine().also { engine = it }
+        try {
+            val cfg = L2tpIpsecEngine.Config().apply {
+                server = host; psk = s.psk; this.user = user; this.pass = pass
+                dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu
+            }
+            val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
+            val b = Builder().setSession("VPN STAR").setMtu(res.mtu)
+                .addAddress(res.ip, 32).addRoute("0.0.0.0", 0)
+            res.dns.forEach { b.addDnsServer(it) }
+            runCatching { b.addAddress("fd00:7a:7a::1", 128).addRoute("::", 0) }   // block IPv6 leaks
+            tun = b.establish() ?: throw IOException("VPN permission was revoked")
+            releaseBlock()
+            state.value = VpnState.CONNECTED
+            onUp()
+            eng.pump(FileInputStream(tun!!.fileDescriptor), FileOutputStream(tun!!.fileDescriptor))
+        } finally {
+            if (s.killSwitch && !userStop) engageBlock()
+            eng.stop(); engine = null
+            runCatching { tun?.close() }; tun = null
+        }
+    }
+
+    private fun runLoop(proto: Proto, user: String, pass: String, s: AppSettings) {
+        NetLog.listener = NetLog.Listener { AppLog.d(it) }
+        AppLog.clear()
+        val hosts = Countries.hosts(s)
+        AppLog.d("Start: ${proto.label}, servers: ${hosts.joinToString(" / ")}")
+
+        var failed = ""
+        when {
+            !proto.ready -> failed = "${proto.label} is not available in this version yet"
+            user.isBlank() || pass.isBlank() -> failed = "Enter username and password"
+        }
+        var authFailSince = 0L
+        var backoff = 2000L
+        if (failed.isEmpty() && s.killSwitch) engageBlock()
+        while (failed.isEmpty() && !userStop) {
+            var connected = false
+            var authFailed = false
+            for ((i, host) in hosts.withIndex()) {
+                if (userStop) break
+                AppLog.d("Connecting to $host")
+                try {
+                    connectOnce(host, user, pass, s) { connected = true }
+                    AppLog.d("Connection ended")
+                } catch (e: AuthFailedException) {
+                    authFailed = true
+                    AppLog.d("Error: ${e.message}")
+                } catch (e: Exception) {
+                    AppLog.d("Error: ${e.message ?: e}")
+                    if (!userStop && i < hosts.lastIndex) AppLog.d("Trying backup server")
+                }
+                if (connected || authFailed) break      // backup server is only for "cannot connect"
+            }
+            if (userStop) break
+            if (!s.autoReconnect) { if (!connected) failed = "Connection failed"; break }
+
+            if (connected) {                             // dropped after being up: reconnect quickly
+                authFailSince = 0; backoff = 2000L
+                AppLog.d("Reconnecting…")
+            } else if (authFailed) {
+                val now = System.currentTimeMillis()
+                if (authFailSince == 0L) authFailSince = now
+                if (now - authFailSince >= AUTH_RETRY_WINDOW_MS) {
+                    failed = "Authentication failed repeatedly for 2 minutes — stopped. Check username/password."
+                    break
+                }
+                AppLog.d("Authentication failed - the old session may still be on the server; retrying (${(AUTH_RETRY_WINDOW_MS - (now - authFailSince)) / 1000}s left)")
+                sleepOrStop(AUTH_RETRY_DELAY_MS)
+            } else {
+                authFailSince = 0
+                AppLog.d("Retrying in ${backoff / 1000}s")
+                sleepOrStop(backoff)
+                backoff = minOf(backoff * 2, 15_000L)
+            }
+            if (!userStop) state.value = VpnState.CONNECTING
+        }
+        releaseBlock()      // never leave the user without internet once we have given up
+        if (failed.isNotEmpty()) { AppLog.d("Stopped: $failed"); state.value = VpnState.ERROR }
+        else state.value = VpnState.IDLE
+        stopSelf()
+    }
+
+    private fun sleepOrStop(ms: Long) {
+        var left = ms
+        while (left > 0 && !userStop) { Thread.sleep(minOf(left, 250)); left -= 250 }
+    }
+
+    private fun stopVpn() {
+        userStop = true
+        engine?.stop()
+        runCatching { tun?.close() }
+        releaseBlock()
+        state.value = VpnState.IDLE
+    }
+
+    override fun onRevoke() = stopVpn()
+    override fun onDestroy() { stopVpn(); super.onDestroy() }
+}

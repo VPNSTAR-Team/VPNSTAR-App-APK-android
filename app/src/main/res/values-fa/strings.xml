@@ -1,0 +1,34 @@
+<resources>
+    <string name="app_name">VPN STAR</string>
+    <string name="username">نام کاربری</string>
+    <string name="password">رمز عبور</string>
+    <string name="protocol">پروتکل</string>
+    <string name="recommended">پیشنهادی</string>
+    <string name="emergency">فقط برای مواقع ضروری (امنیت پایین)</string>
+    <string name="connect">اتصال</string>
+    <string name="disconnect">قطع اتصال</string>
+    <string name="settings">تنظیمات</string>
+    <string name="back">بازگشت</string>
+    <string name="server">سرور دلخواه (اختیاری، جایگزین کشور)</string>
+    <string name="mtu">MTU</string>
+    <string name="dns1">DNS اول</string>
+    <string name="dns2">DNS دوم</string>
+    <string name="psk">کلید IPsec</string>
+    <string name="auto_reconnect">اتصال مجدد خودکار</string>
+    <string name="default_protocol">پروتکل پیش‌فرض</string>
+    <string name="language">زبان</string>
+    <string name="st_idle">قطع</string>
+    <string name="st_connecting">در حال اتصال…</string>
+    <string name="st_connected">متصل</string>
+    <string name="st_error">خطا</string>
+    <string name="log">گزارش</string>
+    <string name="copy">کپی</string>
+    <string name="coming_soon">به‌زودی</string>
+    <string name="country">کشور</string>
+    <string name="smart_server">سرور هوشمند (پیشنهادی)</string>
+    <string name="domain1">دامنه اصلی</string>
+    <string name="domain2">دامنه پشتیبان</string>
+    <string name="kill_switch">قطع‌کننده‌ی اضطراری (Kill Switch)</string>
+    <string name="kill_switch_hint">هنگام اتصال، اتصال مجدد یا قطع ناگهانی VPN، اینترنت همه‌ی برنامه‌ها را مسدود می‌کند تا ترافیک بدون VPN ارسال نشود. با قطع اتصال توسط شما یا پایان تلاش‌های اتصال مجدد، مسدودسازی برداشته می‌شود. برای محافظت قوی‌تر، گزینه‌های «Always-on VPN» و «Block connections without VPN» را هم در تنظیمات VPN اندروید فعال کنید.</string>
+    <string name="system_vpn_settings">تنظیمات VPN اندروید</string>
+</resources>
