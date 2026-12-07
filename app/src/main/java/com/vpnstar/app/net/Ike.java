@@ -203,7 +203,6 @@ public final class Ike {
                 if (pl.type == P_NOTIFY && pl.body.length >= 8) {
                     int t = Bytes.u16(pl.body, 6);
                     if (t < 16384) throw new IkeException(t, "server rejected: " + notifyName(t));
-                    NetLog.d("IKE: notify " + t);
                 } else if (pl.type == P_DELETE) {
                     NetLog.d("IKE: server sent DELETE");
                     peerDeleted = true;
@@ -419,6 +418,7 @@ public final class Ike {
     public void handleInfo(byte[] p, Io io) {
         try {
             if (p.length < 28 || Bytes.u8(p, 18) != X_INFO || (Bytes.u8(p, 19) & 1) == 0) return;
+            if (!Arrays.equals(Bytes.sub(p, 0, 8), ckyI) || !Arrays.equals(Bytes.sub(p, 8, 16), ckyR)) return;   // stale session
             int mid = Bytes.u32(p, 20);
             byte[] ct = Bytes.sub(p, 28, Math.min(Bytes.u32(p, 24), p.length));
             if (ct.length == 0 || ct.length % bs != 0) return;

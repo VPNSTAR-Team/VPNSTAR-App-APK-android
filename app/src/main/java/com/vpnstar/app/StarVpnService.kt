@@ -96,6 +96,24 @@ class StarVpnService : VpnService() {
         blockTun = null
     }
 
+    /** Builds the VPN interface; falls back to IPv4 only if this device refuses the IPv6 part. */
+    private fun buildTun(res: L2tpIpsecEngine.Result): ParcelFileDescriptor {
+        var lastError: Exception? = null
+        for (withV6 in listOf(true, false)) {
+            try {
+                val b = Builder().setSession("VPN STAR").setMtu(res.mtu).setBlocking(true)
+                    .addAddress(res.ip, 32).addRoute("0.0.0.0", 0)
+                res.dns.forEach { b.addDnsServer(it) }
+                if (withV6) { b.addAddress("fd00:7a:7a::1", 128); b.addRoute("::", 0) }   // block IPv6 leaks
+                return b.establish() ?: throw IOException("VPN permission was revoked")
+            } catch (e: Exception) {
+                lastError = e
+                AppLog.d("Tunnel setup ${if (withV6) "(with IPv6 block)" else "(IPv4 only)"} failed: ${e.message}")
+            }
+        }
+        throw IOException("Could not create the VPN interface: ${lastError?.message}")
+    }
+
     /** One connection attempt to one host. Returns normally only after the connection ended. */
     private fun connectOnce(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit) {
         val eng = L2tpIpsecEngine().also { engine = it }
@@ -105,15 +123,11 @@ class StarVpnService : VpnService() {
                 dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu
             }
             val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
-            val b = Builder().setSession("VPN STAR").setMtu(res.mtu).setBlocking(true)
-                .addAddress(res.ip, 32).addRoute("0.0.0.0", 0)
-            res.dns.forEach { b.addDnsServer(it) }
-            runCatching { b.addAddress("fd00:7a:7a::1", 128).addRoute("::", 0) }   // block IPv6 leaks
-            tun = b.establish() ?: throw IOException("VPN permission was revoked")
+            onUp()      // the server now holds our session: from here on never fail over to another server
+            tun = buildTun(res)
             releaseBlock()
             state.value = VpnState.CONNECTED
             updateNotif(getString(R.string.st_connected) + " • " + host)
-            onUp()
             eng.pump(FileInputStream(tun!!.fileDescriptor), FileOutputStream(tun!!.fileDescriptor))
         } finally {
             if (s.killSwitch && !userStop) engageBlock()
@@ -135,15 +149,17 @@ class StarVpnService : VpnService() {
         }
         var authFailSince = 0L
         var backoff = 2000L
+        var quickDrops = 0
         if (failed.isEmpty() && s.killSwitch) engageBlock()
         while (failed.isEmpty() && !userStop) {
             var connected = false
             var authFailed = false
+            var upAt = 0L
             for ((i, host) in hosts.withIndex()) {
                 if (userStop) break
                 AppLog.d("Connecting to $host")
                 try {
-                    connectOnce(host, user, pass, s) { connected = true }
+                    connectOnce(host, user, pass, s) { connected = true; upAt = System.currentTimeMillis() }
                     AppLog.d("Connection ended")
                 } catch (e: AuthFailedException) {
                     authFailed = true
@@ -159,7 +175,13 @@ class StarVpnService : VpnService() {
 
             if (connected) {                             // dropped after being up: reconnect quickly
                 authFailSince = 0; backoff = 2000L
+                quickDrops = if (System.currentTimeMillis() - upAt < 8000) quickDrops + 1 else 0
+                if (quickDrops >= 3) {
+                    failed = "The connection keeps dropping right after it is established. Please send the log to support."
+                    break
+                }
                 AppLog.d("Reconnecting…")
+                sleepOrStop(2000L * (quickDrops + 1))
             } else if (authFailed) {
                 val now = System.currentTimeMillis()
                 if (authFailSince == 0L) authFailSince = now
@@ -191,7 +213,7 @@ class StarVpnService : VpnService() {
 
     private fun stopVpn() {
         userStop = true
-        engine?.stop()
+        engine?.requestStop()
         runCatching { tun?.close() }
         releaseBlock()
         state.value = VpnState.IDLE

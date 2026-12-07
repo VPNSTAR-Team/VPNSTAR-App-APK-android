@@ -75,6 +75,14 @@ public final class L2tp {
         return new Bytes.W().u16(0x4002).u16(8 + pppFrame.length).u16(pTid).u16(pSid).bytes(pppFrame).out();
     }
 
+    /** Politely close the session and tunnel so the server frees the user's session at once. */
+    public void sendClose(Tx tx) throws IOException {
+        if (pTid == 0) return;
+        if (pSid != 0)
+            tx.send(control(pTid, pSid, avp16(0, 14), avp(1, new Bytes.W().u16(3).u16(0).out()), avp16(14, lSid)));
+        tx.send(control(pTid, 0, avp16(0, 4), avp(1, new Bytes.W().u16(1).u16(0).out()), avp16(9, lTid)));
+    }
+
     /** Handle a control message after establishment (acks, hello, tear-down). */
     public void onControl(Msg m, Tx tx) throws IOException {
         if (m.type == -1 && m.avps.isEmpty()) return;         // ZLB

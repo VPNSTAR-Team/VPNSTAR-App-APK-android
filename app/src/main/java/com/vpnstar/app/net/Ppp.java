@@ -33,6 +33,8 @@ public final class Ppp {
     private int echoId = 0;
     public void sendEcho() throws IOException { send(0xC021, 9, ++echoId & 0xFF, Bytes.be32(magic)); }
 
+    public void sendTerminate() throws IOException { send(0xC021, 5, ++echoId & 0xFF, new byte[]{'b', 'y', 'e'}); }
+
     public boolean ipcpUp() { return ipcpOurAcked && ipcpPeerAcked; }
     public boolean lcpUp() { return ourLcpAcked && peerLcpAcked; }
 

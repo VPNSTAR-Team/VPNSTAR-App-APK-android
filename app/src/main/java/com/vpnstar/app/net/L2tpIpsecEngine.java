@@ -35,6 +35,7 @@ public final class L2tpIpsecEngine {
     }
 
     private volatile boolean running = true;
+    private volatile boolean pumping = false;
     private DatagramSocket s500, s4500;
     private final BlockingQueue<byte[]> ikeQ = new LinkedBlockingQueue<byte[]>();
     private final BlockingQueue<byte[]> l2tpQ = new LinkedBlockingQueue<byte[]>();
@@ -283,6 +284,7 @@ public final class L2tpIpsecEngine {
     /** Blocks until the connection ends. */
     public void pump(final InputStream tunIn, final OutputStream tunOut) throws Exception {
         lastRx = System.currentTimeMillis();
+        pumping = true;
         Thread reader = new Thread(new Runnable() {
             public void run() {
                 byte[] buf = new byte[4096];
@@ -337,6 +339,24 @@ public final class L2tpIpsecEngine {
         if (!running) reason = "network or tunnel closed";
         NetLog.d("Connection ended: " + reason);
         running = false;
+        goodbye();
+        pumping = false;
+    }
+
+    /** Tell the server we are leaving so it releases the session immediately (best effort). */
+    private void goodbye() {
+        try {
+            if (outSa == null) return;
+            if (ppp != null && ppp.lcpUp()) ppp.sendTerminate();
+            if (l2tp != null) l2tp.sendClose(l2tpTx);
+            Thread.sleep(150);
+        } catch (Exception e) { /* network may already be gone */ }
+    }
+
+    /** Ask the connection to end. Safe to call from any thread; the data pump then says goodbye and returns. */
+    public void requestStop() {
+        running = false;
+        if (!pumping) stop();
     }
 
     public void stop() {
