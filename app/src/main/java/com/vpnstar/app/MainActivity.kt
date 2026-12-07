@@ -201,8 +201,9 @@ fun Field(label: Int, value: String, number: Boolean = false, onChange: (String)
 fun CountryPicker(selected: String, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val fa = Locale.getDefault().language == "fa"
+    val smartLabel = stringResource(R.string.smart_server)
     fun label(code: String): String =
-        if (code == Countries.SMART) stringResource(R.string.smart_server)
+        if (code == Countries.SMART) smartLabel
         else Countries.list.firstOrNull { it.code == code }?.let { if (fa) it.fa else it.en } ?: code
     Column(Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.country), style = MaterialTheme.typography.titleMedium)

@@ -14,3 +14,9 @@
 ## Run the protocol self-test on a PC (needs JDK 17+)
     javac -d out app/src/main/java/com/vpnstar/app/net/*.java tools/MockTest.java
     java -cp out com.vpnstar.app.net.MockTest
+
+## Build the APK without Android Studio (GitHub Actions)
+1. Create a free GitHub repository and upload the contents of this folder (keep the `.github` folder).
+2. Open the repository's "Actions" tab > "Build APK" > "Run workflow".
+3. When it finishes, download the artifact "VPN-STAR-apk" -> app-debug.apk, then install it on the phone
+   (allow "Install unknown apps").
