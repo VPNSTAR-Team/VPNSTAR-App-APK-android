@@ -24,5 +24,5 @@
 ## Notes
 - All builds are signed with one fixed key (app/vpnstar.jks), so a newer APK installs over an older one.
   Keep the repository PRIVATE and never replace this file (a different key forces users to uninstall first).
-- The versionCode follows the GitHub run number, so every build is newer than the previous one.
+- Version name is 1.0.1; the versionCode follows the GitHub run number so every build is newer than the previous one.
 - The in-app updater was removed for now; it can be added later.

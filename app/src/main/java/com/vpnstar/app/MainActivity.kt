@@ -205,6 +205,30 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
             )
         }
 
+        // the main button: red when disconnected, amber while connecting, green when connected
+        Button(
+            onClick = {
+                if (connected || connecting) {
+                    ctx.startService(Intent(ctx, StarVpnService::class.java).setAction(StarVpnService.ACTION_STOP))
+                } else {
+                    val i = VpnService.prepare(ctx)
+                    if (i == null) start() else permission.launch(i)
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(62.dp),
+            shape = RoundedCornerShape(31.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = stateColor, contentColor = Color.White)
+        ) {
+            Icon(painterResource(R.drawable.ic_power), null, Modifier.size(26.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                stringResource(if (connected || connecting) R.string.disconnect else R.string.connect),
+                fontSize = 18.sp, fontWeight = FontWeight.Bold
+            )
+        }
+        if (state == VpnState.ERROR && lines.isNotEmpty())
+            Text(lines.last(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+
         Panel {
             OutlinedTextField(
                 value = user, onValueChange = { user = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -258,36 +282,14 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
             }
         }
 
-        // the main button: red when disconnected, amber while connecting, green when connected
-        Button(
-            onClick = {
-                if (connected || connecting) {
-                    ctx.startService(Intent(ctx, StarVpnService::class.java).setAction(StarVpnService.ACTION_STOP))
-                } else {
-                    val i = VpnService.prepare(ctx)
-                    if (i == null) start() else permission.launch(i)
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(62.dp),
-            shape = RoundedCornerShape(31.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = stateColor, contentColor = Color.White)
-        ) {
-            Icon(painterResource(R.drawable.ic_power), null, Modifier.size(26.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                stringResource(if (connected || connecting) R.string.disconnect else R.string.connect),
-                fontSize = 18.sp, fontWeight = FontWeight.Bold
-            )
-        }
-        if (state == VpnState.ERROR && lines.isNotEmpty())
-            Text(lines.last(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-
         // links: website and Telegram bot
         Panel {
             Text(stringResource(R.string.get_account), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             LinkRow(R.drawable.ic_globe, stringResource(R.string.website), Links.WEBSITE) { openUrl(ctx, Links.WEBSITE) }
             LinkRow(R.drawable.ic_send, stringResource(R.string.telegram_bot), Links.BOT) { openUrl(ctx, Links.BOT) }
         }
+        val versionName = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
+        Text("VPN STAR  v$versionName", style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
         Spacer(Modifier.height(8.dp))
     }
 }
