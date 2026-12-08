@@ -2,36 +2,71 @@ package com.vpnstar.app
 
 import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import java.util.Locale
+import androidx.compose.ui.unit.sp
 import androidx.core.os.LocaleListCompat
+import java.util.Locale
+
+/** Colors taken from the VPN STAR logo: deep red background, white emblem. */
+object StarColors {
+    val BgTop = Color(0xFF3A0505)
+    val BgBottom = Color(0xFF1C0202)
+    val Panel = Color(0x33000000)
+    val PanelBorder = Color(0x33FFFFFF)
+    val Red = Color(0xFFE53935)
+    val Green = Color(0xFF22C55E)
+    val Amber = Color(0xFFF59E0B)
+    val Text = Color(0xFFFBEFEF)
+    val Muted = Color(0xFFD7A9A9)
+}
+
+private val StarScheme = darkColorScheme(
+    primary = StarColors.Red, onPrimary = Color.White,
+    secondary = StarColors.Red, onSecondary = Color.White,
+    background = StarColors.BgBottom, onBackground = StarColors.Text,
+    surface = Color(0xFF2B0808), onSurface = StarColors.Text,
+    surfaceVariant = Color(0xFF3A1010), onSurfaceVariant = StarColors.Muted,
+    outline = Color(0xFF8E3A3A), error = Color(0xFFFF8A80),
+)
 
 class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,7 +76,19 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Root(this) } } }
+        setContent {
+            MaterialTheme(colorScheme = StarScheme) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(StarColors.BgTop, StarColors.BgBottom)))
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(), color = Color.Transparent,
+                        contentColor = StarColors.Text
+                    ) { Root(this@MainActivity) }
+                }
+            }
+        }
     }
 }
 
@@ -57,6 +104,36 @@ fun Root(ctx: Context) {
     }
 }
 
+// ----------------------------------------------------------------------------------------- helpers
+
+@Composable
+fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = StarColors.Red, unfocusedBorderColor = Color(0x66FFFFFF),
+    focusedLabelColor = StarColors.Red, unfocusedLabelColor = StarColors.Muted,
+    cursorColor = StarColors.Red,
+    focusedTextColor = StarColors.Text, unfocusedTextColor = StarColors.Text,
+    focusedContainerColor = Color(0x22000000), unfocusedContainerColor = Color(0x22000000),
+    focusedLeadingIconColor = StarColors.Red, unfocusedLeadingIconColor = StarColors.Muted,
+)
+
+@Composable
+fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = StarColors.Panel),
+        border = BorderStroke(1.dp, StarColors.PanelBorder),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+fun openUrl(ctx: Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
+// ----------------------------------------------------------------------------------------- home
+
 @Composable
 fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
     val s = remember { Prefs.load(ctx) }
@@ -70,161 +147,167 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
 
     fun start() {
         Creds.save(ctx, saveLogin, user, pass)
-        ctx.startService(Intent(ctx, StarVpnService::class.java)
-            .putExtra("user", user).putExtra("pass", pass).putExtra("proto", proto.name))
+        ctx.startService(
+            Intent(ctx, StarVpnService::class.java)
+                .putExtra("user", user).putExtra("pass", pass).putExtra("proto", proto.name)
+        )
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == Activity.RESULT_OK) start()
     }
 
+    val connected = state == VpnState.CONNECTED
+    val connecting = state == VpnState.CONNECTING
+    val stateColor = when (state) {
+        VpnState.CONNECTED -> StarColors.Green
+        VpnState.CONNECTING -> StarColors.Amber
+        else -> StarColors.Red
+    }
+
     Column(
-        Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = openLog) { Text(stringResource(R.string.log)) }
-            TextButton(onClick = openSettings) { Text(stringResource(R.string.settings)) }
+            IconButton(onClick = openLog) {
+                Icon(painterResource(R.drawable.ic_list), stringResource(R.string.log), tint = StarColors.Muted)
+            }
+            IconButton(onClick = openSettings) {
+                Icon(painterResource(R.drawable.ic_tune), stringResource(R.string.settings), tint = StarColors.Muted)
+            }
         }
-        Image(painterResource(R.drawable.logo), null, Modifier.size(110.dp))
-        Text("VPN STAR", style = MaterialTheme.typography.headlineMedium)
-        OutlinedTextField(
-            value = user, onValueChange = { user = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text(stringResource(R.string.username)) })
-        OutlinedTextField(
-            value = pass, onValueChange = { pass = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text(stringResource(R.string.password)) },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = saveLogin, onCheckedChange = { saveLogin = it })
-            Text(stringResource(R.string.remember_login))
+
+        Image(
+            painterResource(R.drawable.logo), "VPN STAR",
+            modifier = Modifier.height(170.dp), contentScale = ContentScale.Fit
+        )
+
+        // status pill
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).background(Color(0x33000000))
+                .border(1.dp, stateColor.copy(alpha = 0.7f), RoundedCornerShape(50))
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(stateColor))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(
+                    when (state) {
+                        VpnState.IDLE -> R.string.st_idle
+                        VpnState.CONNECTING -> R.string.st_connecting
+                        VpnState.CONNECTED -> R.string.st_connected
+                        VpnState.ERROR -> R.string.st_error
+                    }
+                ),
+                color = stateColor, fontWeight = FontWeight.SemiBold
+            )
         }
-        CountryPicker(country) { country = it; Prefs.save(ctx, Prefs.load(ctx).copy(country = it)) }
-        Text(stringResource(R.string.protocol), style = MaterialTheme.typography.titleMedium)
-        Proto.values().forEach { p ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = proto == p, onClick = { proto = p })
-                Column {
-                    Text(p.label + if (p == Proto.L2TP) "  ★ " + stringResource(R.string.recommended) else "")
-                    if (!p.ready) Text(stringResource(R.string.coming_soon), style = MaterialTheme.typography.bodySmall)
-                    if (p.emergency) Text(
-                        stringResource(R.string.emergency), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error)
+
+        Panel {
+            OutlinedTextField(
+                value = user, onValueChange = { user = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text(stringResource(R.string.username)) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_person), null) },
+                shape = RoundedCornerShape(14.dp), colors = fieldColors()
+            )
+            OutlinedTextField(
+                value = pass, onValueChange = { pass = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text(stringResource(R.string.password)) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_lock), null) },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                shape = RoundedCornerShape(14.dp), colors = fieldColors()
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = saveLogin, onCheckedChange = { saveLogin = it },
+                    colors = CheckboxDefaults.colors(checkedColor = StarColors.Red, uncheckedColor = StarColors.Muted)
+                )
+                Text(stringResource(R.string.remember_login), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        Panel {
+            CountryPicker(country) { country = it; Prefs.save(ctx, Prefs.load(ctx).copy(country = it)) }
+            Text(stringResource(R.string.protocol), style = MaterialTheme.typography.titleSmall, color = StarColors.Muted)
+            Proto.values().forEach { p ->
+                val selected = proto == p
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) Color(0x33E53935) else Color(0x14FFFFFF))
+                        .border(1.dp, if (selected) StarColors.Red else Color.Transparent, RoundedCornerShape(14.dp))
+                        .clickable { proto = p }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = selected, onClick = { proto = p },
+                        colors = RadioButtonDefaults.colors(selectedColor = StarColors.Red, unselectedColor = StarColors.Muted)
+                    )
+                    Column {
+                        Text(
+                            p.label + if (p == Proto.L2TP) "  ★ " + stringResource(R.string.recommended) else "",
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                        if (!p.ready) Text(stringResource(R.string.coming_soon), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
+                        if (p.emergency) Text(stringResource(R.string.emergency), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
-        val connected = state == VpnState.CONNECTED || state == VpnState.CONNECTING
+
+        // the main button: red when disconnected, amber while connecting, green when connected
         Button(
             onClick = {
-                if (connected) {
+                if (connected || connecting) {
                     ctx.startService(Intent(ctx, StarVpnService::class.java).setAction(StarVpnService.ACTION_STOP))
                 } else {
                     val i = VpnService.prepare(ctx)
                     if (i == null) start() else permission.launch(i)
                 }
             },
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text(stringResource(if (connected) R.string.disconnect else R.string.connect)) }
-        Text(stringResource(when (state) {
-            VpnState.IDLE -> R.string.st_idle
-            VpnState.CONNECTING -> R.string.st_connecting
-            VpnState.CONNECTED -> R.string.st_connected
-            VpnState.ERROR -> R.string.st_error
-        }))
+            modifier = Modifier.fillMaxWidth().height(62.dp),
+            shape = RoundedCornerShape(31.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = stateColor, contentColor = Color.White)
+        ) {
+            Icon(painterResource(R.drawable.ic_power), null, Modifier.size(26.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                stringResource(if (connected || connecting) R.string.disconnect else R.string.connect),
+                fontSize = 18.sp, fontWeight = FontWeight.Bold
+            )
+        }
         if (state == VpnState.ERROR && lines.isNotEmpty())
             Text(lines.last(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
-        HorizontalDivider()
-        Text(stringResource(R.string.get_account), style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = { openUrl(ctx, Links.WEBSITE) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.website) + ": " + Links.WEBSITE)
+        // links: website and Telegram bot
+        Panel {
+            Text(stringResource(R.string.get_account), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            LinkRow(R.drawable.ic_globe, stringResource(R.string.website), Links.WEBSITE) { openUrl(ctx, Links.WEBSITE) }
+            LinkRow(R.drawable.ic_send, stringResource(R.string.telegram_bot), Links.BOT) { openUrl(ctx, Links.BOT) }
         }
-        TextButton(onClick = { openUrl(ctx, Links.BOT) }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.telegram_bot) + ": " + Links.BOT)
-        }
-    }
-}
-
-fun openUrl(ctx: Context, url: String) {
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-}
-
-@Composable
-fun LogScreen(back: () -> Unit) {
-    val lines by AppLog.lines.collectAsState()
-    val clip = LocalClipboardManager.current
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = back) { Text(stringResource(R.string.back)) }
-            OutlinedButton(onClick = { clip.setText(AnnotatedString(lines.joinToString("\n"))) }) {
-                Text(stringResource(R.string.copy))
-            }
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-fun SettingsScreen(ctx: Context, back: () -> Unit) {
-    var s by remember { mutableStateOf(Prefs.load(ctx)) }
-    fun upd(n: AppSettings) { s = n; Prefs.save(ctx, n) }
-    Column(
-        Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+fun LinkRow(icon: Int, title: String, url: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x1FFFFFFF))
+            .clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        TextButton(onClick = back) { Text(stringResource(R.string.back)) }
-        Field(R.string.server, s.server) { upd(s.copy(server = it.trim())) }
-        Field(R.string.domain1, s.domain1) { upd(s.copy(domain1 = it.trim())) }
-        Field(R.string.domain2, s.domain2) { upd(s.copy(domain2 = it.trim())) }
-        Field(R.string.mtu, s.mtu.toString(), number = true) {
-            it.toIntOrNull()?.let { v -> upd(s.copy(mtu = v.coerceIn(576, 1500))) }
+        Box(Modifier.size(42.dp).clip(CircleShape).background(StarColors.Red), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.size(22.dp), tint = Color.White)
         }
-        Field(R.string.dns1, s.dns1) { upd(s.copy(dns1 = it.trim())) }
-        Field(R.string.dns2, s.dns2) { upd(s.copy(dns2 = it.trim())) }
-        Field(R.string.psk, s.psk) { upd(s.copy(psk = it)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = s.autoReconnect, onCheckedChange = { upd(s.copy(autoReconnect = it)) })
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.auto_reconnect))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = s.killSwitch, onCheckedChange = { upd(s.copy(killSwitch = it)) })
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.kill_switch))
-        }
-        Text(stringResource(R.string.kill_switch_hint), style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = {
-            runCatching { ctx.startActivity(Intent("android.settings.VPN_SETTINGS")) }
-                .onFailure { runCatching { ctx.startActivity(Intent("android.net.vpn.SETTINGS")) } }
-        }) { Text(stringResource(R.string.system_vpn_settings)) }
-        Text(stringResource(R.string.battery_hint), style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = {
-            runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-        }) { Text(stringResource(R.string.battery_opt)) }
-        Text(stringResource(R.string.default_protocol), style = MaterialTheme.typography.titleMedium)
-        Proto.values().forEach { p ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = s.defaultProto == p, onClick = { upd(s.copy(defaultProto = p)) })
-                Text(p.label)
-            }
-        }
-        Text(stringResource(R.string.language), style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("fa")) }) { Text("فارسی") }
-            OutlinedButton(onClick = { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("en")) }) { Text("English") }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(url, style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
         }
     }
-}
-
-@Composable
-fun Field(label: Int, value: String, number: Boolean = false, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value, onValueChange = onChange, modifier = Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(stringResource(label)) },
-        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text))
 }
 
 @Composable
@@ -235,10 +318,19 @@ fun CountryPicker(selected: String, onSelect: (String) -> Unit) {
     fun label(code: String): String =
         if (code == Countries.SMART) smartLabel
         else Countries.list.firstOrNull { it.code == code }?.let { if (fa) it.fa else it.en } ?: code
-    Column(Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.country), style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.country), style = MaterialTheme.typography.titleSmall, color = StarColors.Muted)
         Box {
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text(label(selected)) }
+            OutlinedButton(
+                onClick = { open = true }, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = StarColors.Text)
+            ) {
+                Icon(painterResource(R.drawable.ic_globe), null, Modifier.size(20.dp), tint = StarColors.Red)
+                Spacer(Modifier.width(10.dp))
+                Text(label(selected), modifier = Modifier.weight(1f))
+            }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 DropdownMenuItem(text = { Text(label(Countries.SMART)) }, onClick = { onSelect(Countries.SMART); open = false })
                 Countries.list.forEach { c ->
@@ -247,4 +339,123 @@ fun CountryPicker(selected: String, onSelect: (String) -> Unit) {
             }
         }
     }
+}
+
+// ----------------------------------------------------------------------------------------- log
+
+@Composable
+fun LogScreen(back: () -> Unit) {
+    val lines by AppLog.lines.collectAsState()
+    val clip = LocalClipboardManager.current
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = back) { Text(stringResource(R.string.back), color = StarColors.Red) }
+            Button(
+                onClick = { clip.setText(AnnotatedString(lines.joinToString("\n"))) },
+                colors = ButtonDefaults.buttonColors(containerColor = StarColors.Red, contentColor = Color.White)
+            ) { Text(stringResource(R.string.copy)) }
+        }
+        Panel(Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------- settings
+
+@Composable
+fun SettingsScreen(ctx: Context, back: () -> Unit) {
+    var s by remember { mutableStateOf(Prefs.load(ctx)) }
+    fun upd(n: AppSettings) { s = n; Prefs.save(ctx, n) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = back) { Text(stringResource(R.string.back), color = StarColors.Red) }
+            Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        Panel {
+            Field(R.string.server, s.server) { upd(s.copy(server = it.trim())) }
+            Field(R.string.domain1, s.domain1) { upd(s.copy(domain1 = it.trim())) }
+            Field(R.string.domain2, s.domain2) { upd(s.copy(domain2 = it.trim())) }
+            Field(R.string.psk, s.psk) { upd(s.copy(psk = it)) }
+        }
+        Panel {
+            Field(R.string.mtu, s.mtu.toString(), number = true) {
+                it.toIntOrNull()?.let { v -> upd(s.copy(mtu = v.coerceIn(576, 1500))) }
+            }
+            Field(R.string.dns1, s.dns1) { upd(s.copy(dns1 = it.trim())) }
+            Field(R.string.dns2, s.dns2) { upd(s.copy(dns2 = it.trim())) }
+        }
+        Panel {
+            SwitchRow(R.string.auto_reconnect, s.autoReconnect) { upd(s.copy(autoReconnect = it)) }
+            SwitchRow(R.string.kill_switch, s.killSwitch) { upd(s.copy(killSwitch = it)) }
+            Text(stringResource(R.string.kill_switch_hint), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
+            OutlinedButton(
+                onClick = {
+                    runCatching { ctx.startActivity(Intent("android.settings.VPN_SETTINGS")) }
+                        .onFailure { runCatching { ctx.startActivity(Intent("android.net.vpn.SETTINGS")) } }
+                },
+                border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = StarColors.Text)
+            ) { Text(stringResource(R.string.system_vpn_settings)) }
+            Text(stringResource(R.string.battery_hint), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
+            OutlinedButton(
+                onClick = {
+                    runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                },
+                border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = StarColors.Text)
+            ) { Text(stringResource(R.string.battery_opt)) }
+        }
+        Panel {
+            Text(stringResource(R.string.default_protocol), style = MaterialTheme.typography.titleSmall, color = StarColors.Muted)
+            Proto.values().forEach { p ->
+                Row(Modifier.fillMaxWidth().clickable { upd(s.copy(defaultProto = p)) }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(
+                        selected = s.defaultProto == p, onClick = { upd(s.copy(defaultProto = p)) },
+                        colors = RadioButtonDefaults.colors(selectedColor = StarColors.Red, unselectedColor = StarColors.Muted)
+                    )
+                    Text(p.label)
+                }
+            }
+        }
+        Panel {
+            Text(stringResource(R.string.language), style = MaterialTheme.typography.titleSmall, color = StarColors.Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("fa")) },
+                    colors = ButtonDefaults.buttonColors(containerColor = StarColors.Red, contentColor = Color.White)
+                ) { Text("فارسی") }
+                Button(
+                    onClick = { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("en")) },
+                    colors = ButtonDefaults.buttonColors(containerColor = StarColors.Red, contentColor = Color.White)
+                ) { Text("English") }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+fun SwitchRow(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(label), modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = StarColors.Green, checkedThumbColor = Color.White)
+        )
+    }
+}
+
+@Composable
+fun Field(label: Int, value: String, number: Boolean = false, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, modifier = Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(stringResource(label)) }, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text)
+    )
 }

@@ -1,1 +1,7 @@
-<resources><style name="Theme.VpnStar" parent="Theme.AppCompat.DayNight.NoActionBar"/></resources>
+<resources>
+    <style name="Theme.VpnStar" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_gradient</item>
+        <item name="android:statusBarColor">@color/star_bg_top</item>
+        <item name="android:navigationBarColor">@color/star_bg_bottom</item>
+    </style>
+</resources>

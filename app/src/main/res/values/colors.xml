@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="star_bg_top">#FF3A0505</color>
+    <color name="star_bg_bottom">#FF1C0202</color>
+    <color name="ic_launcher_background">#FF2B0505</color>
+</resources>
