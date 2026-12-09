@@ -9,7 +9,7 @@
 - L2TP/IPsec (IKEv1 PSK + NAT-T + ESP transport + L2TP + PPP/MS-CHAPv2): implemented in
   app/src/main/java/com/vpnstar/app/net (pure Java). Tested end-to-end only against a mock server
   (tools/MockTest.java), NOT yet against a real MikroTik.
-- SSTP, PPTP: not implemented yet (shown as "coming soon").
+- SSTP: implemented (src/main/java/com/vpnstar/app/net/SstpEngine.java, tested with tools/MockSstpTest.java). PPTP: not implemented.
 
 ## Run the protocol self-test on a PC (needs JDK 17+)
     javac -d out app/src/main/java/com/vpnstar/app/net/*.java tools/MockTest.java
@@ -24,5 +24,5 @@
 ## Notes
 - All builds are signed with one fixed key (app/vpnstar.jks), so a newer APK installs over an older one.
   Keep the repository PRIVATE and never replace this file (a different key forces users to uninstall first).
-- Version name is 1.0.1; the versionCode follows the GitHub run number so every build is newer than the previous one.
+- Version name is 1.0.2; the versionCode follows the GitHub run number so every build is newer than the previous one.
 - The in-app updater was removed for now; it can be added later.

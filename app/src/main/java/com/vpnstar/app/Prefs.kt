@@ -3,7 +3,7 @@ package com.vpnstar.app
 import android.content.Context
 
 enum class Proto(val label: String, val ready: Boolean, val emergency: Boolean = false) {
-    L2TP("L2TP/IPsec", true), SSTP("SSTP", false), PPTP("PPTP", false, emergency = true)
+    L2TP("L2TP/IPsec", true), SSTP("SSTP", true), PPTP("PPTP", false, emergency = true)
 }
 
 data class AppSettings(
@@ -17,6 +17,7 @@ data class AppSettings(
     val psk: String = "vpnstar",
     val autoReconnect: Boolean = true,
     val killSwitch: Boolean = false,
+    val sstpInsecure: Boolean = false,       // SSTP: accept a self-signed / untrusted server certificate
     val defaultProto: Proto = Proto.L2TP,
 )
 
@@ -35,6 +36,7 @@ object Prefs {
             psk = it.getString("psk", d.psk)!!,
             autoReconnect = it.getBoolean("auto", d.autoReconnect),
             killSwitch = it.getBoolean("kill", d.killSwitch),
+            sstpInsecure = it.getBoolean("sstp_insecure", d.sstpInsecure),
             defaultProto = runCatching { Proto.valueOf(it.getString("proto", d.defaultProto.name)!!) }.getOrDefault(d.defaultProto),
         )
     }
@@ -42,6 +44,6 @@ object Prefs {
         .putString("server", s.server).putString("country", s.country)
         .putString("d1", s.domain1).putString("d2", s.domain2)
         .putInt("mtu", s.mtu).putString("dns1", s.dns1).putString("dns2", s.dns2)
-        .putString("psk", s.psk).putBoolean("auto", s.autoReconnect).putBoolean("kill", s.killSwitch)
+        .putString("psk", s.psk).putBoolean("auto", s.autoReconnect).putBoolean("kill", s.killSwitch).putBoolean("sstp_insecure", s.sstpInsecure)
         .putString("proto", s.defaultProto.name).apply()
 }

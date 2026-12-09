@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor
 import com.vpnstar.app.net.AuthFailedException
 import com.vpnstar.app.net.L2tpIpsecEngine
 import com.vpnstar.app.net.NetLog
+import com.vpnstar.app.net.SstpEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -32,6 +33,7 @@ class StarVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var engine: L2tpIpsecEngine? = null
+    private var sstpEngine: SstpEngine? = null
     private var blockTun: ParcelFileDescriptor? = null   // kill switch: traffic sink while no tunnel is up
     @Volatile private var worker: Thread? = null
     @Volatile private var userStop = false
@@ -136,6 +138,46 @@ class StarVpnService : VpnService() {
         }
     }
 
+    /** Same as [buildTun] for the SSTP engine (kept separate so the L2TP code path stays untouched). */
+    private fun buildTunRaw(ip: String, mtu: Int, dns: List<String>): ParcelFileDescriptor {
+        var lastError: Exception? = null
+        for (withV6 in listOf(true, false)) {
+            try {
+                val b = Builder().setSession("VPN STAR").setMtu(mtu).setBlocking(true)
+                    .addAddress(ip, 32).addRoute("0.0.0.0", 0)
+                dns.forEach { b.addDnsServer(it) }
+                if (withV6) { b.addAddress("fd00:7a:7a::1", 128); b.addRoute("::", 0) }   // block IPv6 leaks
+                return b.establish() ?: throw IOException("VPN permission was revoked")
+            } catch (e: Exception) {
+                lastError = e
+                AppLog.d("Tunnel setup ${if (withV6) "(with IPv6 block)" else "(IPv4 only)"} failed: ${e.message}")
+            }
+        }
+        throw IOException("Could not create the VPN interface: ${lastError?.message}")
+    }
+
+    /** One SSTP connection attempt to one host. Returns normally only after the connection ended. */
+    private fun connectOnceSstp(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit) {
+        val eng = SstpEngine().also { sstpEngine = it }
+        try {
+            val cfg = SstpEngine.Config().apply {
+                server = host; this.user = user; this.pass = pass
+                dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu; allowUntrusted = s.sstpInsecure
+            }
+            val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
+            onUp()      // the server now holds our session: from here on never fail over to another server
+            tun = buildTunRaw(res.ip, res.mtu, res.dns)
+            releaseBlock()
+            state.value = VpnState.CONNECTED
+            updateNotif(getString(R.string.st_connected) + " • " + host)
+            eng.pump(FileInputStream(tun!!.fileDescriptor), FileOutputStream(tun!!.fileDescriptor))
+        } finally {
+            if (s.killSwitch && !userStop) engageBlock()
+            eng.stop(); sstpEngine = null
+            runCatching { tun?.close() }; tun = null
+        }
+    }
+
     private fun runLoop(proto: Proto, user: String, pass: String, s: AppSettings) {
         NetLog.listener = NetLog.Listener { AppLog.d(it) }
         AppLog.clear()
@@ -159,7 +201,11 @@ class StarVpnService : VpnService() {
                 if (userStop) break
                 AppLog.d("Connecting to $host")
                 try {
-                    connectOnce(host, user, pass, s) { connected = true; upAt = System.currentTimeMillis() }
+                    if (proto == Proto.SSTP) {
+                        connectOnceSstp(host, user, pass, s) { connected = true; upAt = System.currentTimeMillis() }
+                    } else {
+                        connectOnce(host, user, pass, s) { connected = true; upAt = System.currentTimeMillis() }
+                    }
                     AppLog.d("Connection ended")
                 } catch (e: AuthFailedException) {
                     authFailed = true
@@ -214,6 +260,7 @@ class StarVpnService : VpnService() {
     private fun stopVpn() {
         userStop = true
         engine?.requestStop()
+        sstpEngine?.requestStop()
         runCatching { tun?.close() }
         releaseBlock()
         state.value = VpnState.IDLE

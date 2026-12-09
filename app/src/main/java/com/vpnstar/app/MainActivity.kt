@@ -395,6 +395,7 @@ fun SettingsScreen(ctx: Context, back: () -> Unit) {
         Panel {
             SwitchRow(R.string.auto_reconnect, s.autoReconnect) { upd(s.copy(autoReconnect = it)) }
             SwitchRow(R.string.kill_switch, s.killSwitch) { upd(s.copy(killSwitch = it)) }
+            SwitchRow(R.string.sstp_insecure, s.sstpInsecure) { upd(s.copy(sstpInsecure = it)) }
             Text(stringResource(R.string.kill_switch_hint), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
             OutlinedButton(
                 onClick = {

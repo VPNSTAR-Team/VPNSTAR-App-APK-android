@@ -37,4 +37,5 @@
     <string name="get_account">خرید اکانت</string>
     <string name="website">وب‌سایت</string>
     <string name="telegram_bot">ربات و مینی‌اپ تلگرام</string>
+    <string name="sstp_insecure">SSTP: پذیرفتن گواهی خودامضا یا نامعتبر (توصیه نمی‌شود)</string>
 </resources>

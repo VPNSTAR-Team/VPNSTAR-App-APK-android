@@ -37,4 +37,5 @@
     <string name="get_account">Buy an account</string>
     <string name="website">Website</string>
     <string name="telegram_bot">Telegram bot &amp; mini app</string>
+    <string name="sstp_insecure">SSTP: accept self-signed / untrusted certificate (not recommended)</string>
 </resources>

@@ -35,6 +35,15 @@ public final class Ppp {
 
     public void sendTerminate() throws IOException { send(0xC021, 5, ++echoId & 0xFF, new byte[]{'b', 'y', 'e'}); }
 
+    /** NT-Response of the last MS-CHAPv2 answer (null if another authentication method was used). */
+    public byte[] ntResponse;
+
+    /** True once the server accepted our login (CHAP success / PAP ack, or no authentication needed). */
+    public boolean isAuthenticated() { return authDone; }
+
+    /** Send the IPCP request again right away (used by SSTP after the "call connected" message). */
+    public void resendIpcp() throws IOException { if (ipcpStarted && !ipcpUp()) sendIpcpReq(); }
+
     public boolean ipcpUp() { return ipcpOurAcked && ipcpPeerAcked; }
     public boolean lcpUp() { return ourLcpAcked && peerLcpAcked; }
 
@@ -253,7 +262,7 @@ public final class Ppp {
             byte[] ch = Bytes.sub(d, 5, 5 + vs);
             byte[] name = user.getBytes("UTF-8");
             byte[] value;
-            if (chapAlg == 0x81) value = MsChap.responseValue(ch, user, pass, Crypto.rnd(16));
+            if (chapAlg == 0x81) { value = MsChap.responseValue(ch, user, pass, Crypto.rnd(16)); ntResponse = Bytes.sub(value, 24, 48); }
             else value = Crypto.md5(new byte[]{(byte) id}, pass.getBytes("UTF-8"), ch);
             send(0xC223, 2, id, new Bytes.W().u8(value.length).bytes(value).bytes(name).out());
         } else if (code == 3) {
