@@ -252,6 +252,7 @@ public final class SstpEngine {
         NetLog.d("Server " + c.server + " -> " + srv.getHostAddress());
 
         plain = new Socket();
+        plain.bind(null);                 // creates the socket (file descriptor); VpnService.protect() needs it
         prot.protect(plain);
         plain.connect(new InetSocketAddress(srv, c.port), 12000);
         plain.setTcpNoDelay(true);
@@ -265,7 +266,7 @@ public final class SstpEngine {
             tls.startHandshake();
         } catch (IOException e) {
             throw new IOException("TLS handshake failed: " + e.getMessage()
-                    + (c.allowUntrusted ? "" : " (is the server certificate valid, trusted and issued for " + c.server + "?)"));
+                    + (c.allowUntrusted ? "" : " (the server certificate must be valid, issued by a trusted authority for " + c.server + ", and the server must also send the intermediate certificate)"));
         }
         if (!c.allowUntrusted) {
             HostnameVerifier hv = HttpsURLConnection.getDefaultHostnameVerifier();

@@ -18,12 +18,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 
 enum class VpnState { IDLE, CONNECTING, CONNECTED, ERROR }
 
 class StarVpnService : VpnService() {
     companion object {
         val state = MutableStateFlow(VpnState.IDLE)
+        val connectedAt = MutableStateFlow(0L)       // when the connection came up (0 = not connected)
+        val flagIso = MutableStateFlow("")           // ISO country code of the server we are connected to
+        val notice = MutableStateFlow(0)             // 1 = the account has expired (login keeps failing)
+        private const val SMART_ROUNDS = 2           // failed rounds before the Smart protocol switches
+        private const val SMART_MAX_MS = 75_000L     // ... or this much time on one protocol
         const val ACTION_STOP = "stop"
         private const val CHANNEL = "vpnstar"
         private const val NOTIF_ID = 1
@@ -46,6 +54,7 @@ class StarVpnService : VpnService() {
         val user = intent?.getStringExtra("user").orEmpty()
         val pass = intent?.getStringExtra("pass").orEmpty()
         userStop = false
+        notice.value = 0
         state.value = VpnState.CONNECTING
         goForeground(getString(R.string.st_connecting))
         worker = Thread { runLoop(proto, user, pass, s) }.also { it.start() }
@@ -178,6 +187,32 @@ class StarVpnService : VpnService() {
         }
     }
 
+    private fun onConnectedInfo(host: String, s: AppSettings, active: Proto) {
+        connectedAt.value = System.currentTimeMillis()
+        AppLog.d("Protocol in use: ${active.label}")
+        val iso = if (s.server.isBlank() && s.country != Countries.SMART) Countries.isoOf(s.country) else ""
+        flagIso.value = iso
+        if (iso.isEmpty()) lookupCountry()        // smart server: ask where the exit IP is
+    }
+
+    /** Best effort: which country is the server in? (through the tunnel, so it answers for the VPN's exit IP) */
+    private fun lookupCountry() {
+        Thread {
+            var waited = 0
+            while (state.value != VpnState.CONNECTED && waited < 12000 && !userStop) { Thread.sleep(300); waited += 300 }
+            if (state.value != VpnState.CONNECTED) return@Thread
+            val services = listOf("https://ipwho.is/?fields=country_code" to "country_code", "https://api.country.is/" to "country")
+            for ((u, key) in services) {
+                val code = runCatching {
+                    val c = URL(u).openConnection() as HttpURLConnection
+                    c.connectTimeout = 6000; c.readTimeout = 6000
+                    JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optString(key)
+                }.getOrDefault("")
+                if (code.length == 2 && state.value == VpnState.CONNECTED) { flagIso.value = code.uppercase(); return@Thread }
+            }
+        }.start()
+    }
+
     private fun runLoop(proto: Proto, user: String, pass: String, s: AppSettings) {
         NetLog.listener = NetLog.Listener { AppLog.d(it) }
         AppLog.clear()
@@ -192,19 +227,26 @@ class StarVpnService : VpnService() {
         var authFailSince = 0L
         var backoff = 2000L
         var quickDrops = 0
+        var smartProto = Proto.L2TP                 // Smart protocol: L2TP first, SSTP after repeated failures
+        var smartFails = 0
+        var smartPhaseAt = System.currentTimeMillis()
         if (failed.isEmpty() && s.killSwitch) engageBlock()
         while (failed.isEmpty() && !userStop) {
             var connected = false
             var authFailed = false
             var upAt = 0L
-            for ((i, host) in hosts.withIndex()) {
+            val active = if (proto == Proto.SMART) smartProto else proto
+            // SSTP uses only the main domain; L2TP keeps using both (main, then backup) exactly as before
+            val attemptHosts = if (active == Proto.SSTP) hosts.take(1) else hosts
+            for ((i, host) in attemptHosts.withIndex()) {
                 if (userStop) break
                 AppLog.d("Connecting to $host")
+                val markUp = { connected = true; upAt = System.currentTimeMillis(); onConnectedInfo(host, s, active) }
                 try {
-                    if (proto == Proto.SSTP) {
-                        connectOnceSstp(host, user, pass, s) { connected = true; upAt = System.currentTimeMillis() }
+                    if (active == Proto.SSTP) {
+                        connectOnceSstp(host, user, pass, s, markUp)
                     } else {
-                        connectOnce(host, user, pass, s) { connected = true; upAt = System.currentTimeMillis() }
+                        connectOnce(host, user, pass, s, markUp)
                     }
                     AppLog.d("Connection ended")
                 } catch (e: AuthFailedException) {
@@ -212,9 +254,23 @@ class StarVpnService : VpnService() {
                     AppLog.d("Error: ${e.message}")
                 } catch (e: Exception) {
                     AppLog.d("Error: ${e.message ?: e}")
-                    if (!userStop && !connected && i < hosts.lastIndex) AppLog.d("Trying backup server")
+                    if (!userStop && !connected && i < attemptHosts.lastIndex) AppLog.d("Trying backup server")
                 }
+                connectedAt.value = 0L
+                flagIso.value = ""
                 if (connected || authFailed) break      // backup server is only for "cannot connect"
+            }
+            if (proto == Proto.SMART && !userStop) {
+                val nowMs = System.currentTimeMillis()
+                if (connected) { smartFails = 0; smartPhaseAt = nowMs }
+                else if (!authFailed) {
+                    smartFails++
+                    if (smartFails >= SMART_ROUNDS || nowMs - smartPhaseAt >= SMART_MAX_MS) {
+                        smartProto = if (smartProto == Proto.L2TP) Proto.SSTP else Proto.L2TP
+                        smartFails = 0; smartPhaseAt = nowMs
+                        AppLog.d("Smart protocol: switching to ${smartProto.label}")
+                    }
+                }
             }
             if (userStop) break
             if (!s.autoReconnect) { if (!connected) failed = "Connection failed"; break }
@@ -233,6 +289,7 @@ class StarVpnService : VpnService() {
                 if (authFailSince == 0L) authFailSince = now
                 if (now - authFailSince >= AUTH_RETRY_WINDOW_MS) {
                     failed = "Authentication failed repeatedly for 2 minutes — stopped. Check username/password."
+                    notice.value = 1        // tells the user that the account has expired
                     break
                 }
                 AppLog.d("Authentication failed - the old session may still be on the server; retrying (${(AUTH_RETRY_WINDOW_MS - (now - authFailSince)) / 1000}s left)")
@@ -245,6 +302,8 @@ class StarVpnService : VpnService() {
             }
             if (!userStop) { state.value = VpnState.CONNECTING; updateNotif(getString(R.string.st_connecting)) }
         }
+        connectedAt.value = 0L
+        flagIso.value = ""
         releaseBlock()      // never leave the user without internet once we have given up
         if (failed.isNotEmpty()) { AppLog.d("Stopped: $failed"); state.value = VpnState.ERROR }
         else state.value = VpnState.IDLE
@@ -263,6 +322,8 @@ class StarVpnService : VpnService() {
         sstpEngine?.requestStop()
         runCatching { tun?.close() }
         releaseBlock()
+        connectedAt.value = 0L
+        flagIso.value = ""
         state.value = VpnState.IDLE
         runCatching { stopForeground(true) }
         stopSelf()

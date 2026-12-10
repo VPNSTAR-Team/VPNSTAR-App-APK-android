@@ -41,6 +41,21 @@ object Countries {
         Country("au", "استرالیا", "Australia"),
     )
 
+    /** ISO 3166 code used for the flag (our sub-domain codes differ for UK and Finland). */
+    fun isoOf(code: String): String = when (code) {
+        "uk" -> "GB"
+        "fn" -> "FI"
+        else -> code.uppercase()
+    }
+
+    /** Flag emoji from a two-letter ISO country code ("" if the code is not valid). */
+    fun flagEmoji(iso: String): String {
+        if (iso.length != 2 || !iso.all { it in 'A'..'Z' }) return ""
+        val sb = StringBuilder()
+        iso.forEach { sb.appendCodePoint(0x1F1E6 + (it - 'A')) }
+        return sb.toString()
+    }
+
     /** Hosts to try, in order: default domain first, then the backup domain. */
     fun hosts(s: AppSettings): List<String> {
         if (s.server.isNotBlank()) return listOf(s.server.trim())          // manual override

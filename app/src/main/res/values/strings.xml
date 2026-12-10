@@ -38,4 +38,7 @@
     <string name="website">Website</string>
     <string name="telegram_bot">Telegram bot &amp; mini app</string>
     <string name="sstp_insecure">SSTP: accept self-signed / untrusted certificate (not recommended)</string>
+    <string name="smart_protocol">Smart</string>
+    <string name="smart_hint">L2TP first, then SSTP automatically</string>
+    <string name="account_expired">Your service time has expired. Please buy a new account.</string>
 </resources>

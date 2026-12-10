@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.LocaleListCompat
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 /** Colors taken from the VPN STAR logo: deep red background, white emblem. */
@@ -144,6 +145,11 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
     var country by remember { mutableStateOf(s.country) }
     val state by StarVpnService.state.collectAsState()
     val lines by AppLog.lines.collectAsState()
+    val flag by StarVpnService.flagIso.collectAsState()
+    val since by StarVpnService.connectedAt.collectAsState()
+    val notice by StarVpnService.notice.collectAsState()
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(since) { while (since > 0L) { nowMs = System.currentTimeMillis(); delay(1000) } }
 
     fun start() {
         Creds.save(ctx, saveLogin, user, pass)
@@ -192,17 +198,16 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
         ) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(stateColor))
             Spacer(Modifier.width(8.dp))
-            Text(
-                stringResource(
-                    when (state) {
-                        VpnState.IDLE -> R.string.st_idle
-                        VpnState.CONNECTING -> R.string.st_connecting
-                        VpnState.CONNECTED -> R.string.st_connected
-                        VpnState.ERROR -> R.string.st_error
-                    }
-                ),
-                color = stateColor, fontWeight = FontWeight.SemiBold
+            val statusText = stringResource(
+                when (state) {
+                    VpnState.IDLE -> R.string.st_idle
+                    VpnState.CONNECTING -> R.string.st_connecting
+                    VpnState.CONNECTED -> R.string.st_connected
+                    VpnState.ERROR -> R.string.st_error
+                }
             )
+            val flagText = if (state == VpnState.CONNECTED && flag.isNotEmpty()) "  " + Countries.flagEmoji(flag) else ""
+            Text(statusText + flagText, color = stateColor, fontWeight = FontWeight.SemiBold)
         }
 
         // the main button: red when disconnected, amber while connecting, green when connected
@@ -221,12 +226,25 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
         ) {
             Icon(painterResource(R.drawable.ic_power), null, Modifier.size(26.dp))
             Spacer(Modifier.width(10.dp))
-            Text(
-                stringResource(if (connected || connecting) R.string.disconnect else R.string.connect),
-                fontSize = 18.sp, fontWeight = FontWeight.Bold
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    stringResource(if (connected || connecting) R.string.disconnect else R.string.connect),
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold
+                )
+                if (connected && since > 0L)
+                    Text(formatDuration(nowMs - since), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
         }
-        if (state == VpnState.ERROR && lines.isNotEmpty())
+        if (notice == 1) {
+            Panel {
+                Text(
+                    stringResource(R.string.account_expired),
+                    color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        if (state == VpnState.ERROR && lines.isNotEmpty() && notice != 1)
             Text(lines.last(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
         Panel {
@@ -272,9 +290,10 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
                     )
                     Column {
                         Text(
-                            p.label + if (p == Proto.L2TP) "  ★ " + stringResource(R.string.recommended) else "",
+                            protoLabel(p) + if (p == Proto.SMART) "  ★ " + stringResource(R.string.recommended) else "",
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                         )
+                        if (p == Proto.SMART) Text(stringResource(R.string.smart_hint), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
                         if (!p.ready) Text(stringResource(R.string.coming_soon), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
                         if (p.emergency) Text(stringResource(R.string.emergency), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
@@ -422,7 +441,7 @@ fun SettingsScreen(ctx: Context, back: () -> Unit) {
                         selected = s.defaultProto == p, onClick = { upd(s.copy(defaultProto = p)) },
                         colors = RadioButtonDefaults.colors(selectedColor = StarColors.Red, unselectedColor = StarColors.Muted)
                     )
-                    Text(p.label)
+                    Text(protoLabel(p))
                 }
             }
         }
@@ -461,4 +480,13 @@ fun Field(label: Int, value: String, number: Boolean = false, onChange: (String)
         label = { Text(stringResource(label)) }, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
         keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text)
     )
+}
+
+@Composable
+fun protoLabel(p: Proto): String =
+    if (p == Proto.SMART) stringResource(R.string.smart_protocol) else p.label
+
+fun formatDuration(ms: Long): String {
+    val t = (ms / 1000).coerceAtLeast(0)
+    return "%02d:%02d:%02d".format(t / 3600, (t % 3600) / 60, t % 60)
 }

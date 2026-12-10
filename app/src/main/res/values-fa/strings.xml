@@ -38,4 +38,7 @@
     <string name="website">وب‌سایت</string>
     <string name="telegram_bot">ربات و مینی‌اپ تلگرام</string>
     <string name="sstp_insecure">SSTP: پذیرفتن گواهی خودامضا یا نامعتبر (توصیه نمی‌شود)</string>
+    <string name="smart_protocol">هوشمند</string>
+    <string name="smart_hint">ابتدا L2TP، در صورت نیاز خودکار SSTP</string>
+    <string name="account_expired">زمان استفاده سرویس شما به پایان رسیده است لطفا اکانت جدید خریداری کنید</string>
 </resources>
