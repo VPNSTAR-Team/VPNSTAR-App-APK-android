@@ -47,8 +47,17 @@ object Creds {
     }.getOrDefault("")
 
     fun remember(c: Context): Boolean = sp(c).getBoolean("remember", true)          // on by default
-    fun user(c: Context): String = if (remember(c)) dec(sp(c).getString("u", "") ?: "") else ""
-    fun pass(c: Context): String = if (remember(c)) dec(sp(c).getString("p", "") ?: "") else ""
+    /** Until the user has saved a login of their own, both fields start with this real value (not a hint). */
+    private const val DEFAULT_LOGIN = "vpnstar"
+
+    fun user(c: Context): String {
+        val raw = sp(c).getString("u", null)
+        return if (remember(c) && raw != null) dec(raw) else DEFAULT_LOGIN
+    }
+    fun pass(c: Context): String {
+        val raw = sp(c).getString("p", null)
+        return if (remember(c) && raw != null) dec(raw) else DEFAULT_LOGIN
+    }
 
     fun save(c: Context, remember: Boolean, user: String, pass: String) {
         val e = sp(c).edit().putBoolean("remember", remember)
