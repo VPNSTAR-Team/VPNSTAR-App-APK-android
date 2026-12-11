@@ -9,7 +9,7 @@
 - L2TP/IPsec (IKEv1 PSK + NAT-T + ESP transport + L2TP + PPP/MS-CHAPv2): implemented in
   app/src/main/java/com/vpnstar/app/net (pure Java). Tested end-to-end only against a mock server
   (tools/MockTest.java), NOT yet against a real MikroTik.
-- SSTP: implemented (src/main/java/com/vpnstar/app/net/SstpEngine.java, tested with tools/MockSstpTest.java). PPTP: not implemented.
+- SSTP: implemented (src/main/java/com/vpnstar/app/net/SstpEngine.java, tested with tools/MockSstpTest.java).
 
 ## Run the protocol self-test on a PC (needs JDK 17+)
     javac -d out app/src/main/java/com/vpnstar/app/net/*.java tools/MockTest.java

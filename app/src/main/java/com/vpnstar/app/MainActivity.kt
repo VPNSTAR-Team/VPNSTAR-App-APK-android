@@ -294,7 +294,7 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                         )
                         if (p == Proto.SMART) Text(stringResource(R.string.smart_hint), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
-                        if (!p.ready) Text(stringResource(R.string.coming_soon), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
+                        if (!p.ready) Text(stringResource(R.string.pptp_unavailable), style = MaterialTheme.typography.bodySmall, color = StarColors.Muted)
                         if (p.emergency) Text(stringResource(R.string.emergency), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                 }

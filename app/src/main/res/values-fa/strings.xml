@@ -41,4 +41,5 @@
     <string name="smart_protocol">هوشمند</string>
     <string name="smart_hint">ابتدا L2TP، در صورت نیاز خودکار SSTP</string>
     <string name="account_expired">زمان استفاده سرویس شما به پایان رسیده است لطفا اکانت جدید خریداری کنید</string>
+    <string name="pptp_unavailable">در اندروید پشتیبانی نمی‌شود (سیستم‌عامل PPTP را مسدود کرده است)</string>
 </resources>

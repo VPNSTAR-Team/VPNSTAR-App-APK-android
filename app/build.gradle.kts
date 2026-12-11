@@ -13,7 +13,7 @@ android {
         minSdk = 21          // Android 5.0+
         targetSdk = 34
         versionCode = vCode
-        versionName = "1.2.1"
+        versionName = "1.3.0"
     }
     // One fixed signing key for every build, so a new APK can be installed over the old one.
     signingConfigs {

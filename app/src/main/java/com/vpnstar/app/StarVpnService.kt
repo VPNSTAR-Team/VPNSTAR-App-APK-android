@@ -221,7 +221,7 @@ class StarVpnService : VpnService() {
 
         var failed = ""
         when {
-            !proto.ready -> failed = "${proto.label} is not available in this version yet"
+            !proto.ready -> failed = "${proto.label} cannot work on Android: the system does not let apps send GRE packets (needs root). Use L2TP, SSTP or Smart."
             user.isBlank() || pass.isBlank() -> failed = "Enter username and password"
         }
         var authFailSince = 0L
