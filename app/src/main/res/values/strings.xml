@@ -42,4 +42,5 @@
     <string name="smart_hint">L2TP first, then SSTP automatically</string>
     <string name="account_expired">Your service time has expired. Please buy a new account.</string>
     <string name="pptp_unavailable">Not available on Android (the system blocks PPTP)</string>
+    <string name="sstp_port">SSTP port</string>
 </resources>

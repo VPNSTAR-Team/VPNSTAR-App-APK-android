@@ -136,7 +136,7 @@ public class MockSstpTest {
 
     static SstpEngine.Config cfg(Server s, String pass) {
         SstpEngine.Config c = new SstpEngine.Config();
-        c.server = "localhost"; c.port = s.ss.getLocalPort(); c.user = USER; c.pass = pass; c.mtu = 1400; c.allowUntrusted = true;
+        c.server = "localhost"; c.ip = "127.0.0.1"; c.port = s.ss.getLocalPort(); c.user = USER; c.pass = pass; c.mtu = 1400; c.allowUntrusted = true;
         return c;
     }
     static final SstpEngine.TcpProtector NOP = new SstpEngine.TcpProtector() { public void protect(Socket s) { } };

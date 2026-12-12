@@ -17,6 +17,7 @@ data class AppSettings(
     val psk: String = "vpnstar",
     val autoReconnect: Boolean = true,
     val killSwitch: Boolean = false,
+    val sstpPort: Int = 443,
     val sstpInsecure: Boolean = false,       // SSTP: accept a self-signed / untrusted server certificate
     val defaultProto: Proto = Proto.SMART,
 )
@@ -36,6 +37,7 @@ object Prefs {
             psk = it.getString("psk", d.psk)!!,
             autoReconnect = it.getBoolean("auto", d.autoReconnect),
             killSwitch = it.getBoolean("kill", d.killSwitch),
+            sstpPort = it.getInt("sstp_port", d.sstpPort),
             sstpInsecure = it.getBoolean("sstp_insecure", d.sstpInsecure),
             defaultProto = runCatching { Proto.valueOf(it.getString("proto2", d.defaultProto.name)!!) }.getOrDefault(d.defaultProto),
         )
@@ -44,6 +46,6 @@ object Prefs {
         .putString("server", s.server).putString("country", s.country)
         .putString("d1", s.domain1).putString("d2", s.domain2)
         .putInt("mtu", s.mtu).putString("dns1", s.dns1).putString("dns2", s.dns2)
-        .putString("psk", s.psk).putBoolean("auto", s.autoReconnect).putBoolean("kill", s.killSwitch).putBoolean("sstp_insecure", s.sstpInsecure)
+        .putString("psk", s.psk).putBoolean("auto", s.autoReconnect).putBoolean("kill", s.killSwitch).putInt("sstp_port", s.sstpPort).putBoolean("sstp_insecure", s.sstpInsecure)
         .putString("proto2", s.defaultProto.name).apply()
 }

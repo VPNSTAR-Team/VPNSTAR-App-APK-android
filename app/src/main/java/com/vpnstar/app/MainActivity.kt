@@ -148,6 +148,8 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
     val flag by StarVpnService.flagIso.collectAsState()
     val since by StarVpnService.connectedAt.collectAsState()
     val notice by StarVpnService.notice.collectAsState()
+    val checking by StarVpnService.checking.collectAsState()
+    val shownState = if (state == VpnState.CONNECTED && checking) VpnState.CONNECTING else state
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(since) { while (since > 0L) { nowMs = System.currentTimeMillis(); delay(1000) } }
 
@@ -162,9 +164,9 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
         if (it.resultCode == Activity.RESULT_OK) start()
     }
 
-    val connected = state == VpnState.CONNECTED
-    val connecting = state == VpnState.CONNECTING
-    val stateColor = when (state) {
+    val connected = shownState == VpnState.CONNECTED
+    val connecting = shownState == VpnState.CONNECTING
+    val stateColor = when (shownState) {
         VpnState.CONNECTED -> StarColors.Green
         VpnState.CONNECTING -> StarColors.Amber
         else -> StarColors.Red
@@ -199,14 +201,14 @@ fun HomeScreen(ctx: Context, openSettings: () -> Unit, openLog: () -> Unit) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(stateColor))
             Spacer(Modifier.width(8.dp))
             val statusText = stringResource(
-                when (state) {
+                when (shownState) {
                     VpnState.IDLE -> R.string.st_idle
                     VpnState.CONNECTING -> R.string.st_connecting
                     VpnState.CONNECTED -> R.string.st_connected
                     VpnState.ERROR -> R.string.st_error
                 }
             )
-            val flagText = if (state == VpnState.CONNECTED && flag.isNotEmpty()) "  " + Countries.flagEmoji(flag) else ""
+            val flagText = if (shownState == VpnState.CONNECTED && flag.isNotEmpty()) "  " + Countries.flagEmoji(flag) else ""
             Text(statusText + flagText, color = stateColor, fontWeight = FontWeight.SemiBold)
         }
 
@@ -403,6 +405,9 @@ fun SettingsScreen(ctx: Context, back: () -> Unit) {
             Field(R.string.domain1, s.domain1) { upd(s.copy(domain1 = it.trim())) }
             Field(R.string.domain2, s.domain2) { upd(s.copy(domain2 = it.trim())) }
             Field(R.string.psk, s.psk) { upd(s.copy(psk = it)) }
+            Field(R.string.sstp_port, s.sstpPort.toString(), number = true) {
+                it.toIntOrNull()?.let { v -> upd(s.copy(sstpPort = v.coerceIn(1, 65535))) }
+            }
         }
         Panel {
             Field(R.string.mtu, s.mtu.toString(), number = true) {

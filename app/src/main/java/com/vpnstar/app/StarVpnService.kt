@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
@@ -30,6 +32,9 @@ class StarVpnService : VpnService() {
         val connectedAt = MutableStateFlow(0L)       // when the connection came up (0 = not connected)
         val flagIso = MutableStateFlow("")           // ISO country code of the server we are connected to
         val notice = MutableStateFlow(0)             // 1 = the account has expired (login keeps failing)
+        val checking = MutableStateFlow(false)       // Smart protocol: upload-speed check of a new server is running
+        private const val MIN_UPLOAD_KBPS = 60.0     // below this upload speed (KB/s) a server of the pool is rejected
+        private const val MAX_SPEED_REJECTS = 4      // after this many rejected servers the current one is accepted
         private const val SMART_ROUNDS = 2           // failed rounds before the Smart protocol switches
         private const val SMART_MAX_MS = 75_000L     // ... or this much time on one protocol
         const val ACTION_STOP = "stop"
@@ -42,6 +47,9 @@ class StarVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var engine: L2tpIpsecEngine? = null
     private var sstpEngine: SstpEngine? = null
+    private val badIps = HashSet<String>()           // servers of the pool with a weak upload (this session)
+    @Volatile private var speedRejected = false
+    private var speedRejects = 0
     private var blockTun: ParcelFileDescriptor? = null   // kill switch: traffic sink while no tunnel is up
     @Volatile private var worker: Thread? = null
     @Volatile private var userStop = false
@@ -166,12 +174,13 @@ class StarVpnService : VpnService() {
     }
 
     /** One SSTP connection attempt to one host. Returns normally only after the connection ended. */
-    private fun connectOnceSstp(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit) {
+    private fun connectOnceSstp(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit, ipOverride: String? = null) {
         val eng = SstpEngine().also { sstpEngine = it }
         try {
             val cfg = SstpEngine.Config().apply {
                 server = host; this.user = user; this.pass = pass
                 dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu; allowUntrusted = s.sstpInsecure
+                port = s.sstpPort; ip = ipOverride ?: ""
             }
             val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
             onUp()      // the server now holds our session: from here on never fail over to another server
@@ -213,9 +222,84 @@ class StarVpnService : VpnService() {
         }.start()
     }
 
+    /** Smart protocol: picks an IP of the DNS pool that has not been rejected yet (null = let the engine resolve). */
+    private fun pickIp(host: String): String? {
+        var last: String? = null
+        for (attempt in 1..8) {
+            if (userStop) break
+            val v4 = runCatching { InetAddress.getAllByName(host).filterIsInstance<Inet4Address>().map { it.hostAddress!! } }
+                .getOrDefault(emptyList())
+            val fresh = v4.filter { it !in badIps }
+            if (fresh.isNotEmpty()) return fresh.random()
+            if (v4.isNotEmpty()) last = v4.random()
+            Thread.sleep(300)
+        }
+        return last
+    }
+
+    /** Upload speed through the tunnel in KB/s; -1.0 when the test could not run (then the server is not judged). */
+    private fun uploadSpeedKBps(): Double {
+        val url = "https://speed.cloudflare.com/__up"
+        try {
+            // warm-up: opens the TLS connection so that only the upload itself is timed
+            val w = URL(url).openConnection() as HttpURLConnection
+            w.requestMethod = "POST"; w.doOutput = true; w.connectTimeout = 6000; w.readTimeout = 6000
+            w.setFixedLengthStreamingMode(1)
+            w.outputStream.use { it.write(0) }
+            if (w.responseCode !in 200..299) return -1.0
+            w.inputStream.use { it.readBytes() }
+        } catch (e: Exception) { return -1.0 }
+        return try {
+            val size = 262144
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 6000; c.readTimeout = 5000
+            c.setFixedLengthStreamingMode(size)
+            val t0 = System.nanoTime()
+            c.outputStream.use { os ->
+                val buf = ByteArray(16384)
+                var sent = 0
+                while (sent < size) {
+                    val n = minOf(buf.size, size - sent)
+                    os.write(buf, 0, n); sent += n
+                    if (System.nanoTime() - t0 > 5_000_000_000L) throw java.net.SocketTimeoutException("slow upload")
+                }
+            }
+            if (c.responseCode !in 200..299) return -1.0
+            c.inputStream.use { it.readBytes() }
+            size / 1024.0 / maxOf((System.nanoTime() - t0) / 1e9, 0.001)
+        } catch (e: Exception) { 0.0 }
+    }
+
+    /** Runs after the tunnel is up: a server with a weak upload is dropped and another one of the pool is tried. */
+    private fun startSpeedCheck(host: String, s: AppSettings, active: Proto, ip: String) {
+        checking.value = true
+        Thread {
+            try {
+                var waited = 0
+                while (state.value != VpnState.CONNECTED && waited < 15000 && !userStop) { Thread.sleep(200); waited += 200 }
+                if (state.value != VpnState.CONNECTED || userStop) return@Thread
+                AppLog.d("Checking upload speed through $ip ...")
+                val kbps = uploadSpeedKBps()
+                if (userStop || state.value != VpnState.CONNECTED) return@Thread
+                if (kbps >= 0 && kbps < MIN_UPLOAD_KBPS) {
+                    AppLog.d("Upload speed to $ip is too low (${kbps.toInt()} KB/s) - trying another server")
+                    badIps.add(ip); speedRejects++; speedRejected = true
+                    engine?.requestStop(); sstpEngine?.requestStop()
+                    runCatching { tun?.close() }
+                } else {
+                    AppLog.d(if (kbps >= 0) "Upload speed ok (${kbps.toInt()} KB/s)" else "Upload speed check skipped (test server not reachable)")
+                    onConnectedInfo(host, s, active)
+                }
+            } finally {
+                checking.value = false
+            }
+        }.start()
+    }
+
     private fun runLoop(proto: Proto, user: String, pass: String, s: AppSettings) {
         NetLog.listener = NetLog.Listener { AppLog.d(it) }
         AppLog.clear()
+        badIps.clear(); speedRejects = 0; speedRejected = false
         val hosts = Countries.hosts(s)
         AppLog.d("Start: ${proto.label}, servers: ${hosts.joinToString(" / ")}")
 
@@ -241,12 +325,20 @@ class StarVpnService : VpnService() {
             for ((i, host) in attemptHosts.withIndex()) {
                 if (userStop) break
                 AppLog.d("Connecting to $host")
-                val markUp = { connected = true; upAt = System.currentTimeMillis(); onConnectedInfo(host, s, active) }
+                // Smart protocol only: choose an IP of the pool ourselves and check its upload speed once connected
+                val smartPick = if (proto == Proto.SMART) pickIp(host) else null
+                val dialHost = if (active != Proto.SSTP && smartPick != null) smartPick else host
+                val checkSpeed = proto == Proto.SMART && smartPick != null && speedRejects < MAX_SPEED_REJECTS
+                if (smartPick != null) AppLog.d("Server pool: using $smartPick")
+                val markUp = {
+                    connected = true; upAt = System.currentTimeMillis()
+                    if (checkSpeed) startSpeedCheck(host, s, active, smartPick!!) else onConnectedInfo(host, s, active)
+                }
                 try {
                     if (active == Proto.SSTP) {
-                        connectOnceSstp(host, user, pass, s, markUp)
+                        connectOnceSstp(host, user, pass, s, markUp, smartPick)
                     } else {
-                        connectOnce(host, user, pass, s, markUp)
+                        connectOnce(dialHost, user, pass, s, markUp)
                     }
                     AppLog.d("Connection ended")
                 } catch (e: AuthFailedException) {
@@ -258,12 +350,14 @@ class StarVpnService : VpnService() {
                 }
                 connectedAt.value = 0L
                 flagIso.value = ""
-                if (connected || authFailed) break      // backup server is only for "cannot connect"
+                if (connected || authFailed || speedRejected) break      // backup server is only for "cannot connect"
             }
+            val rejectedRound = speedRejected
+            speedRejected = false
             if (proto == Proto.SMART && !userStop) {
                 val nowMs = System.currentTimeMillis()
                 if (connected) { smartFails = 0; smartPhaseAt = nowMs }
-                else if (!authFailed) {
+                else if (!authFailed && !rejectedRound) {
                     smartFails++
                     if (smartFails >= SMART_ROUNDS || nowMs - smartPhaseAt >= SMART_MAX_MS) {
                         smartProto = if (smartProto == Proto.L2TP) Proto.SSTP else Proto.L2TP
@@ -273,6 +367,10 @@ class StarVpnService : VpnService() {
                 }
             }
             if (userStop) break
+            if (rejectedRound) {                         // weak upload: try another server of the pool right away
+                state.value = VpnState.CONNECTING; updateNotif(getString(R.string.st_connecting))
+                continue
+            }
             if (!s.autoReconnect) { if (!connected) failed = "Connection failed"; break }
 
             if (connected) {                             // dropped after being up: reconnect quickly
@@ -304,6 +402,7 @@ class StarVpnService : VpnService() {
         }
         connectedAt.value = 0L
         flagIso.value = ""
+        checking.value = false
         releaseBlock()      // never leave the user without internet once we have given up
         if (failed.isNotEmpty()) { AppLog.d("Stopped: $failed"); state.value = VpnState.ERROR }
         else state.value = VpnState.IDLE
@@ -322,6 +421,7 @@ class StarVpnService : VpnService() {
         sstpEngine?.requestStop()
         runCatching { tun?.close() }
         releaseBlock()
+        checking.value = false
         connectedAt.value = 0L
         flagIso.value = ""
         state.value = VpnState.IDLE

@@ -41,6 +41,7 @@ public final class SstpEngine {
         public String server = "", user = "", pass = "", dns1 = "", dns2 = "";
         public int mtu = 1200;
         public int port = 443;
+        public String ip = "";                      // optional: connect to this IP, but verify the certificate against "server"
         public boolean allowUntrusted = false;     // accept self-signed / untrusted server certificates
     }
 
@@ -248,7 +249,7 @@ public final class SstpEngine {
     // ------------------------------------------------------------------ connect / negotiate
 
     public Result negotiate(TcpProtector prot, Config c) throws Exception {
-        InetAddress srv = resolve(c.server.trim());
+        InetAddress srv = (c.ip != null && !c.ip.isEmpty()) ? InetAddress.getByName(c.ip) : resolve(c.server.trim());
         NetLog.d("Server " + c.server + " -> " + srv.getHostAddress());
 
         plain = new Socket();
