@@ -333,6 +333,34 @@ fun LinkRow(icon: Int, title: String, url: String, onClick: () -> Unit) {
     }
 }
 
+/** Icon of a server entry: flag of the country, a star for the Smart server, the YouTube logo, a FREE / AI badge. */
+@Composable
+fun ServerIcon(code: String) {
+    when (code) {
+        Countries.SMART -> Icon(painterResource(R.drawable.ic_star), null, Modifier.size(22.dp), tint = StarColors.Amber)
+        "ytb" -> Image(painterResource(R.drawable.ic_youtube), null, Modifier.size(24.dp))
+        "free" -> IconBadge("FREE", Color(0xFF22C55E))
+        "ais" -> IconBadge("AI", Color(0xFF7C3AED))
+        else -> Text(Countries.flagEmoji(Countries.isoOf(code)), fontSize = 18.sp)
+    }
+}
+
+@Composable
+fun IconBadge(text: String, color: Color) {
+    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 5.dp, vertical = 2.dp)) {
+        Text(text, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun ServerRow(code: String, name: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(34.dp), contentAlignment = Alignment.Center) { ServerIcon(code) }
+        Spacer(Modifier.width(8.dp))
+        Text(name)
+    }
+}
+
 @Composable
 fun CountryPicker(selected: String, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -350,14 +378,18 @@ fun CountryPicker(selected: String, onSelect: (String) -> Unit) {
                 border = BorderStroke(1.dp, Color(0x66FFFFFF)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = StarColors.Text)
             ) {
-                Icon(painterResource(R.drawable.ic_globe), null, Modifier.size(20.dp), tint = StarColors.Red)
+                ServerIcon(selected)
                 Spacer(Modifier.width(10.dp))
                 Text(label(selected), modifier = Modifier.weight(1f))
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                DropdownMenuItem(text = { Text(label(Countries.SMART)) }, onClick = { onSelect(Countries.SMART); open = false })
+                DropdownMenuItem(
+                    text = { ServerRow(Countries.SMART, label(Countries.SMART)) },
+                    onClick = { onSelect(Countries.SMART); open = false })
                 Countries.list.forEach { c ->
-                    DropdownMenuItem(text = { Text(label(c.code)) }, onClick = { onSelect(c.code); open = false })
+                    DropdownMenuItem(
+                        text = { ServerRow(c.code, label(c.code)) },
+                        onClick = { onSelect(c.code); open = false })
                 }
             }
         }
@@ -412,6 +444,9 @@ fun SettingsScreen(ctx: Context, back: () -> Unit) {
         Panel {
             Field(R.string.mtu, s.mtu.toString(), number = true) {
                 it.toIntOrNull()?.let { v -> upd(s.copy(mtu = v.coerceIn(576, 1500))) }
+            }
+            Field(R.string.check_seconds, s.checkSeconds.toString(), number = true) {
+                it.toIntOrNull()?.let { v -> upd(s.copy(checkSeconds = v.coerceIn(3, 120))) }
             }
             Field(R.string.dns1, s.dns1) { upd(s.copy(dns1 = it.trim())) }
             Field(R.string.dns2, s.dns2) { upd(s.copy(dns2 = it.trim())) }

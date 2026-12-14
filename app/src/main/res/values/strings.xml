@@ -43,4 +43,5 @@
     <string name="account_expired">Your service time has expired. Please buy a new account.</string>
     <string name="pptp_unavailable">Not available on Android (the system blocks PPTP)</string>
     <string name="sstp_port">SSTP port</string>
+    <string name="check_seconds">Connection loss detection (seconds)</string>
 </resources>

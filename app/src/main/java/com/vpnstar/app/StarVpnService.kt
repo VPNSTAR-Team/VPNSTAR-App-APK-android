@@ -20,6 +20,10 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
@@ -33,8 +37,10 @@ class StarVpnService : VpnService() {
         val flagIso = MutableStateFlow("")           // ISO country code of the server we are connected to
         val notice = MutableStateFlow(0)             // 1 = the account has expired (login keeps failing)
         val checking = MutableStateFlow(false)       // Smart protocol: upload-speed check of a new server is running
-        private const val MIN_UPLOAD_KBPS = 60.0     // below this upload speed (KB/s) a server of the pool is rejected
-        private const val MAX_SPEED_REJECTS = 4      // after this many rejected servers the current one is accepted
+        /** Smart protocol: required upload speed (KB/s). It is lowered step by step when no server of the pool reaches it. */
+        private val SPEED_LEVELS = doubleArrayOf(500.0, 300.0, 100.0, 60.0)
+        private const val TRIES_PER_LEVEL = 3        // servers tried at each level before the requirement is lowered
+        private const val SPEED_TEST_NS = 2_500_000_000L
         private const val SMART_ROUNDS = 2           // failed rounds before the Smart protocol switches
         private const val SMART_MAX_MS = 75_000L     // ... or this much time on one protocol
         const val ACTION_STOP = "stop"
@@ -49,7 +55,8 @@ class StarVpnService : VpnService() {
     private var sstpEngine: SstpEngine? = null
     private val badIps = HashSet<String>()           // servers of the pool with a weak upload (this session)
     @Volatile private var speedRejected = false
-    private var speedRejects = 0
+    @Volatile private var speedLevel = 0
+    @Volatile private var levelRejects = 0
     private var blockTun: ParcelFileDescriptor? = null   // kill switch: traffic sink while no tunnel is up
     @Volatile private var worker: Thread? = null
     @Volatile private var userStop = false
@@ -181,6 +188,7 @@ class StarVpnService : VpnService() {
                 server = host; this.user = user; this.pass = pass
                 dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu; allowUntrusted = s.sstpInsecure
                 port = s.sstpPort; ip = ipOverride ?: ""
+                deadAfterMs = s.checkSeconds.coerceIn(3, 120) * 1000; echoEveryMs = maxOf(1000, deadAfterMs / 3)
             }
             val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
             onUp()      // the server now holds our session: from here on never fail over to another server
@@ -237,37 +245,56 @@ class StarVpnService : VpnService() {
         return last
     }
 
-    /** Upload speed through the tunnel in KB/s; -1.0 when the test could not run (then the server is not judged). */
+    /**
+     * Upload speed through the tunnel in KB/s; -1.0 when the test could not run (then the server is not judged).
+     * Data is sent for ~2.5 s over a socket with a small send buffer; the rate is measured over the last 1.5 s,
+     * after TCP slow start, so it reflects the real upload speed of the path.
+     */
     private fun uploadSpeedKBps(): Double {
-        val url = "https://speed.cloudflare.com/__up"
+        val host = "speed.cloudflare.com"
+        var plain: Socket? = null
+        var ssl: SSLSocket? = null
         try {
-            // warm-up: opens the TLS connection so that only the upload itself is timed
-            val w = URL(url).openConnection() as HttpURLConnection
-            w.requestMethod = "POST"; w.doOutput = true; w.connectTimeout = 6000; w.readTimeout = 6000
-            w.setFixedLengthStreamingMode(1)
-            w.outputStream.use { it.write(0) }
-            if (w.responseCode !in 200..299) return -1.0
-            w.inputStream.use { it.readBytes() }
-        } catch (e: Exception) { return -1.0 }
+            val ip = InetAddress.getAllByName(host).filterIsInstance<Inet4Address>().firstOrNull() ?: return -1.0
+            plain = Socket()
+            plain.sendBufferSize = 16384
+            plain.tcpNoDelay = true
+            plain.connect(InetSocketAddress(ip, 443), 6000)
+            ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(plain, host, 443, true) as SSLSocket
+            ssl.soTimeout = 6000
+            ssl.startHandshake()
+        } catch (e: Exception) {
+            runCatching { ssl?.close() }; runCatching { plain?.close() }
+            return -1.0
+        }
+        val conn = ssl!!
+        val watchdog = Thread { try { Thread.sleep(7000); runCatching { conn.close() } } catch (_: InterruptedException) { } }
+        watchdog.isDaemon = true
+        watchdog.start()
+        var sent = 0L
         return try {
-            val size = 262144
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 6000; c.readTimeout = 5000
-            c.setFixedLengthStreamingMode(size)
+            val out = conn.outputStream
+            out.write(("POST /__up HTTP/1.1\r\nHost: $host\r\nContent-Type: application/octet-stream\r\n" +
+                    "Content-Length: 8000000\r\nConnection: close\r\n\r\n").toByteArray())
+            val chunk = ByteArray(8192)
             val t0 = System.nanoTime()
-            c.outputStream.use { os ->
-                val buf = ByteArray(16384)
-                var sent = 0
-                while (sent < size) {
-                    val n = minOf(buf.size, size - sent)
-                    os.write(buf, 0, n); sent += n
-                    if (System.nanoTime() - t0 > 5_000_000_000L) throw java.net.SocketTimeoutException("slow upload")
-                }
+            var markT = -1L
+            var markBytes = 0L
+            var now = 0L
+            while (now < SPEED_TEST_NS) {
+                out.write(chunk)
+                sent += chunk.size
+                now = System.nanoTime() - t0
+                if (markT < 0 && now >= 1_000_000_000L) { markT = now; markBytes = sent }
             }
-            if (c.responseCode !in 200..299) return -1.0
-            c.inputStream.use { it.readBytes() }
-            size / 1024.0 / maxOf((System.nanoTime() - t0) / 1e9, 0.001)
-        } catch (e: Exception) { 0.0 }
+            if (markT < 0) 0.0
+            else ((sent - markBytes) / 1024.0) / maxOf((now - markT) / 1e9, 0.001)
+        } catch (e: Exception) {
+            if (sent < 24 * 1024) -1.0 else 0.0     // refused at once = inconclusive; stalled / reset = weak path
+        } finally {
+            watchdog.interrupt()
+            runCatching { conn.close() }
+        }
     }
 
     /** Runs after the tunnel is up: a server with a weak upload is dropped and another one of the pool is tried. */
@@ -278,16 +305,26 @@ class StarVpnService : VpnService() {
                 var waited = 0
                 while (state.value != VpnState.CONNECTED && waited < 15000 && !userStop) { Thread.sleep(200); waited += 200 }
                 if (state.value != VpnState.CONNECTED || userStop) return@Thread
-                AppLog.d("Checking upload speed through $ip ...")
+                val required = SPEED_LEVELS[speedLevel]
+                AppLog.d("Checking upload speed through $ip (need ${required.toInt()} KB/s) ...")
                 val kbps = uploadSpeedKBps()
                 if (userStop || state.value != VpnState.CONNECTED) return@Thread
-                if (kbps >= 0 && kbps < MIN_UPLOAD_KBPS) {
+                if (kbps >= 0 && kbps < required) {
                     AppLog.d("Upload speed to $ip is too low (${kbps.toInt()} KB/s) - trying another server")
-                    badIps.add(ip); speedRejects++; speedRejected = true
+                    badIps.add(ip); speedRejected = true
+                    levelRejects++
+                    if (levelRejects >= TRIES_PER_LEVEL) {
+                        if (speedLevel < SPEED_LEVELS.size - 1) {
+                            speedLevel++; levelRejects = 0; badIps.clear()
+                            AppLog.d("Smart: no server reached the speed, lowering the requirement to ${SPEED_LEVELS[speedLevel].toInt()} KB/s")
+                        } else {
+                            AppLog.d("Smart: no server reached the minimum speed, the next server will be accepted")
+                        }
+                    }
                     engine?.requestStop(); sstpEngine?.requestStop()
                     runCatching { tun?.close() }
                 } else {
-                    AppLog.d(if (kbps >= 0) "Upload speed ok (${kbps.toInt()} KB/s)" else "Upload speed check skipped (test server not reachable)")
+                    AppLog.d(if (kbps >= 0) "Upload speed ok (${kbps.toInt()} KB/s, needed ${required.toInt()})" else "Upload speed check skipped (test server not reachable)")
                     onConnectedInfo(host, s, active)
                 }
             } finally {
@@ -299,7 +336,11 @@ class StarVpnService : VpnService() {
     private fun runLoop(proto: Proto, user: String, pass: String, s: AppSettings) {
         NetLog.listener = NetLog.Listener { AppLog.d(it) }
         AppLog.clear()
-        badIps.clear(); speedRejects = 0; speedRejected = false
+        badIps.clear(); speedLevel = 0; levelRejects = 0; speedRejected = false
+        // link check: LCP echo every third of the time, "dead" after that much silence
+        val deadMs = (s.checkSeconds.coerceIn(3, 120)) * 1000
+        L2tpIpsecEngine.DEAD_AFTER_MS = deadMs
+        L2tpIpsecEngine.ECHO_EVERY_MS = maxOf(1000, deadMs / 3)
         val hosts = Countries.hosts(s)
         AppLog.d("Start: ${proto.label}, servers: ${hosts.joinToString(" / ")}")
 
@@ -328,7 +369,8 @@ class StarVpnService : VpnService() {
                 // Smart protocol only: choose an IP of the pool ourselves and check its upload speed once connected
                 val smartPick = if (proto == Proto.SMART) pickIp(host) else null
                 val dialHost = if (active != Proto.SSTP && smartPick != null) smartPick else host
-                val checkSpeed = proto == Proto.SMART && smartPick != null && speedRejects < MAX_SPEED_REJECTS
+                val checkSpeed = proto == Proto.SMART && smartPick != null &&
+                    !(speedLevel == SPEED_LEVELS.size - 1 && levelRejects >= TRIES_PER_LEVEL)
                 if (smartPick != null) AppLog.d("Server pool: using $smartPick")
                 val markUp = {
                     connected = true; upAt = System.currentTimeMillis()

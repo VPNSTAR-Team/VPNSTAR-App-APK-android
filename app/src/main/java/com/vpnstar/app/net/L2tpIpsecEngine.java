@@ -34,6 +34,10 @@ public final class L2tpIpsecEngine {
         public int mtu;
     }
 
+    /** LCP echo interval and the silence after which the link is declared dead (set from the app settings). */
+    public static volatile int ECHO_EVERY_MS = 10000;
+    public static volatile int DEAD_AFTER_MS = 30000;
+
     private volatile boolean running = true;
     private volatile boolean pumping = false;
     private DatagramSocket s500, s4500;
@@ -311,13 +315,13 @@ public final class L2tpIpsecEngine {
         reader.setDaemon(true);
         reader.start();
 
-        long nextEcho = System.currentTimeMillis() + 10000;
+        long nextEcho = System.currentTimeMillis() + ECHO_EVERY_MS;
         String reason = "stopped";
         while (running) {
             byte[] m = l2tpQ.poll(1000, TimeUnit.MILLISECONDS);
             long now = System.currentTimeMillis();
-            if (now >= nextEcho) { ppp.sendEcho(); nextEcho = now + 10000; }
-            if (now - lastRx > 30000) { reason = "no response from server for 30 s"; break; }
+            if (now >= nextEcho) { ppp.sendEcho(); nextEcho = now + ECHO_EVERY_MS; }
+            if (now - lastRx > DEAD_AFTER_MS) { reason = "no response from server for " + (DEAD_AFTER_MS / 1000) + " s"; break; }
             if (m == null) {
                 if (ike.peerDeleted) { reason = "server deleted the IPsec session"; break; }
                 if (l2tp.closed) { reason = "server closed the L2TP session"; break; }

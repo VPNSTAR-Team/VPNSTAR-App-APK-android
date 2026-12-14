@@ -42,6 +42,7 @@ public final class SstpEngine {
         public int mtu = 1200;
         public int port = 443;
         public String ip = "";                      // optional: connect to this IP, but verify the certificate against "server"
+        public int echoEveryMs = 10000, deadAfterMs = 30000;   // link check (settings)
         public boolean allowUntrusted = false;     // accept self-signed / untrusted server certificates
     }
 
@@ -87,6 +88,7 @@ public final class SstpEngine {
     private byte[] nonce;
     private int hashBitmask;
     private boolean connectedSent;
+    private volatile int echoEveryMs = 10000, deadAfterMs = 30000;
 
     private static byte[] ascii(String s) {
         try { return s.getBytes("US-ASCII"); } catch (Exception e) { throw new IllegalStateException(e); }
@@ -249,6 +251,8 @@ public final class SstpEngine {
     // ------------------------------------------------------------------ connect / negotiate
 
     public Result negotiate(TcpProtector prot, Config c) throws Exception {
+        echoEveryMs = c.echoEveryMs;
+        deadAfterMs = c.deadAfterMs;
         InetAddress srv = (c.ip != null && !c.ip.isEmpty()) ? InetAddress.getByName(c.ip) : resolve(c.server.trim());
         NetLog.d("Server " + c.server + " -> " + srv.getHostAddress());
 
@@ -431,13 +435,13 @@ public final class SstpEngine {
         reader.setDaemon(true);
         reader.start();
 
-        long nextEcho = System.currentTimeMillis() + 10000;
+        long nextEcho = System.currentTimeMillis() + echoEveryMs;
         String reason = "stopped";
         while (running) {
             Pkt p = queue.poll(1000, TimeUnit.MILLISECONDS);
             long now = System.currentTimeMillis();
-            if (now >= nextEcho) { ppp.sendEcho(); nextEcho = now + 10000; }
-            if (now - lastRx > 30000) { reason = "no response from server for 30 s"; break; }
+            if (now >= nextEcho) { ppp.sendEcho(); nextEcho = now + echoEveryMs; }
+            if (now - lastRx > deadAfterMs) { reason = "no response from server for " + (deadAfterMs / 1000) + " s"; break; }
             if (p == null) {
                 if (ppp.closed) { reason = "server closed the PPP link"; break; }
                 continue;
