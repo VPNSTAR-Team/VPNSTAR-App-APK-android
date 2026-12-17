@@ -81,7 +81,7 @@ class StarVpnService : VpnService() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags)
         val stop = PendingIntent.getService(this, 1, Intent(this, StarVpnService::class.java).setAction(ACTION_STOP), flags)
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_vpn).setContentTitle("VPN STAR").setContentText(text)
+            .setSmallIcon(R.drawable.ic_stat_vpn).setContentTitle("VPN STAR").setContentText(AppLog.mask(text))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(0, getString(R.string.disconnect), stop).build()
     }
@@ -256,19 +256,21 @@ class StarVpnService : VpnService() {
         var ssl: SSLSocket? = null
         try {
             val ip = InetAddress.getAllByName(host).filterIsInstance<Inet4Address>().firstOrNull() ?: return -1.0
-            plain = Socket()
-            plain.sendBufferSize = 16384
-            plain.tcpNoDelay = true
-            plain.connect(InetSocketAddress(ip, 443), 6000)
-            ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(plain, host, 443, true) as SSLSocket
-            ssl.soTimeout = 6000
-            ssl.startHandshake()
+            val p = Socket()
+            plain = p
+            p.sendBufferSize = 16384
+            p.tcpNoDelay = true
+            p.connect(InetSocketAddress(ip, 443), 6000)
+            val sk = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(p, host, 443, true) as SSLSocket
+            ssl = sk
+            sk.soTimeout = 6000
+            sk.startHandshake()
         } catch (e: Exception) {
             runCatching { ssl?.close() }; runCatching { plain?.close() }
             return -1.0
         }
-        val conn = ssl!!
-        val watchdog = Thread { try { Thread.sleep(7000); runCatching { conn.close() } } catch (_: InterruptedException) { } }
+        val conn: SSLSocket = ssl ?: return -1.0
+        val watchdog = Thread { try { Thread.sleep(7000); runCatching { conn.close() } } catch (e: InterruptedException) { } }
         watchdog.isDaemon = true
         watchdog.start()
         var sent = 0L
@@ -335,6 +337,7 @@ class StarVpnService : VpnService() {
 
     private fun runLoop(proto: Proto, user: String, pass: String, s: AppSettings) {
         NetLog.listener = NetLog.Listener { AppLog.d(it) }
+        AppLog.setDomains(s.domain1, s.domain2, s.server)
         AppLog.clear()
         badIps.clear(); speedLevel = 0; levelRejects = 0; speedRejected = false
         // link check: LCP echo every third of the time, "dead" after that much silence

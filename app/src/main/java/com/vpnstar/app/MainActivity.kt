@@ -434,8 +434,8 @@ fun SettingsScreen(ctx: Context, back: () -> Unit) {
         }
         Panel {
             Field(R.string.server, s.server) { upd(s.copy(server = it.trim())) }
-            Field(R.string.domain1, s.domain1) { upd(s.copy(domain1 = it.trim())) }
-            Field(R.string.domain2, s.domain2) { upd(s.copy(domain2 = it.trim())) }
+            SecretField(R.string.domain1, s.domain1) { upd(s.copy(domain1 = it.trim())) }
+            SecretField(R.string.domain2, s.domain2) { upd(s.copy(domain2 = it.trim())) }
             Field(R.string.psk, s.psk) { upd(s.copy(psk = it)) }
             Field(R.string.sstp_port, s.sstpPort.toString(), number = true) {
                 it.toIntOrNull()?.let { v -> upd(s.copy(sstpPort = v.coerceIn(1, 65535))) }
@@ -529,4 +529,15 @@ fun protoLabel(p: Proto): String =
 fun formatDuration(ms: Long): String {
     val t = (ms / 1000).coerceAtLeast(0)
     return "%02d:%02d:%02d".format(t / 3600, (t % 3600) / 60, t % 60)
+}
+
+/** Text field that shows its content as dots, like a password (used for the server domains). */
+@Composable
+fun SecretField(label: Int, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, modifier = Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(stringResource(label)) }, shape = RoundedCornerShape(14.dp), colors = fieldColors(),
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+    )
 }
