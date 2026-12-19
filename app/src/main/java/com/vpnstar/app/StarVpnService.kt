@@ -283,14 +283,8 @@ class StarVpnService : VpnService() {
         var sent = 0L
         return try {
             val out = conn.outputStream
-            out.write(("POST /__up HTTP/1.1
-Host: $host
-Content-Type: application/octet-stream
-" +
-                    "Content-Length: 8000000
-Connection: close
-
-").toByteArray())
+            val req = "POST /__up HTTP/1.1\r\nHost: $host\r\nContent-Type: application/octet-stream\r\nContent-Length: 8000000\r\nConnection: close\r\n\r\n"
+            out.write(req.toByteArray())
             val chunk = ByteArray(8192)
             val t0 = System.nanoTime()
             var markT = -1L
