@@ -3,7 +3,11 @@ package com.vpnstar.app
 import android.content.Context
 
 enum class Proto(val label: String, val ready: Boolean, val emergency: Boolean = false) {
-    SMART("Smart", true), L2TP("L2TP/IPsec", true), SSTP("SSTP", true), PPTP("PPTP", false, emergency = true)
+    SMART("Smart", true),
+    L2TP("L2TP/IPsec", true),
+    SSTP("SSTP", true),
+    IKEV2("IKEV2", true),
+    PPTP("PPTP", false, emergency = true)
 }
 
 data class AppSettings(

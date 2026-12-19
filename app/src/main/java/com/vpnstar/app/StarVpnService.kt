@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import com.vpnstar.app.net.AuthFailedException
+import com.vpnstar.app.net.IkeV2Engine
 import com.vpnstar.app.net.L2tpIpsecEngine
 import com.vpnstar.app.net.NetLog
 import com.vpnstar.app.net.SstpEngine
@@ -53,6 +54,7 @@ class StarVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var engine: L2tpIpsecEngine? = null
     private var sstpEngine: SstpEngine? = null
+    private var ikev2Engine: IkeV2Engine? = null
     private val badIps = HashSet<String>()           // servers of the pool with a weak upload (this session)
     @Volatile private var speedRejected = false
     @Volatile private var speedLevel = 0
@@ -101,11 +103,6 @@ class StarVpnService : VpnService() {
         runCatching { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotif(text)) }
     }
 
-    /**
-     * Kill switch: an interface that routes everything into a dead end. Our own app is excluded so
-     * it can still resolve the server name and connect; every other app has no network until the
-     * real tunnel replaces this interface.
-     */
     private fun engageBlock() {
         if (blockTun != null) return
         runCatching {
@@ -122,7 +119,6 @@ class StarVpnService : VpnService() {
         blockTun = null
     }
 
-    /** Builds the VPN interface; falls back to IPv4 only if this device refuses the IPv6 part. */
     private fun buildTun(res: L2tpIpsecEngine.Result): ParcelFileDescriptor {
         var lastError: Exception? = null
         for (withV6 in listOf(true, false)) {
@@ -130,7 +126,7 @@ class StarVpnService : VpnService() {
                 val b = Builder().setSession("VPN STAR").setMtu(res.mtu).setBlocking(true)
                     .addAddress(res.ip, 32).addRoute("0.0.0.0", 0)
                 res.dns.forEach { b.addDnsServer(it) }
-                if (withV6) { b.addAddress("fd00:7a:7a::1", 128); b.addRoute("::", 0) }   // block IPv6 leaks
+                if (withV6) { b.addAddress("fd00:7a:7a::1", 128); b.addRoute("::", 0) }
                 return b.establish() ?: throw IOException("VPN permission was revoked")
             } catch (e: Exception) {
                 lastError = e
@@ -140,7 +136,6 @@ class StarVpnService : VpnService() {
         throw IOException("Could not create the VPN interface: ${lastError?.message}")
     }
 
-    /** One connection attempt to one host. Returns normally only after the connection ended. */
     private fun connectOnce(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit) {
         val eng = L2tpIpsecEngine().also { engine = it }
         try {
@@ -149,7 +144,7 @@ class StarVpnService : VpnService() {
                 dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu
             }
             val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
-            onUp()      // the server now holds our session: from here on never fail over to another server
+            onUp()
             tun = buildTun(res)
             releaseBlock()
             state.value = VpnState.CONNECTED
@@ -162,7 +157,6 @@ class StarVpnService : VpnService() {
         }
     }
 
-    /** Same as [buildTun] for the SSTP engine (kept separate so the L2TP code path stays untouched). */
     private fun buildTunRaw(ip: String, mtu: Int, dns: List<String>): ParcelFileDescriptor {
         var lastError: Exception? = null
         for (withV6 in listOf(true, false)) {
@@ -170,7 +164,7 @@ class StarVpnService : VpnService() {
                 val b = Builder().setSession("VPN STAR").setMtu(mtu).setBlocking(true)
                     .addAddress(ip, 32).addRoute("0.0.0.0", 0)
                 dns.forEach { b.addDnsServer(it) }
-                if (withV6) { b.addAddress("fd00:7a:7a::1", 128); b.addRoute("::", 0) }   // block IPv6 leaks
+                if (withV6) { b.addAddress("fd00:7a:7a::1", 128); b.addRoute("::", 0) }
                 return b.establish() ?: throw IOException("VPN permission was revoked")
             } catch (e: Exception) {
                 lastError = e
@@ -180,7 +174,6 @@ class StarVpnService : VpnService() {
         throw IOException("Could not create the VPN interface: ${lastError?.message}")
     }
 
-    /** One SSTP connection attempt to one host. Returns normally only after the connection ended. */
     private fun connectOnceSstp(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit, ipOverride: String? = null) {
         val eng = SstpEngine().also { sstpEngine = it }
         try {
@@ -191,7 +184,7 @@ class StarVpnService : VpnService() {
                 deadAfterMs = s.checkSeconds.coerceIn(3, 120) * 1000; echoEveryMs = maxOf(1000, deadAfterMs / 3)
             }
             val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
-            onUp()      // the server now holds our session: from here on never fail over to another server
+            onUp()
             tun = buildTunRaw(res.ip, res.mtu, res.dns)
             releaseBlock()
             state.value = VpnState.CONNECTED
@@ -204,15 +197,35 @@ class StarVpnService : VpnService() {
         }
     }
 
+    private fun connectOnceIkev2(host: String, user: String, pass: String, s: AppSettings, onUp: () -> Unit) {
+        val eng = IkeV2Engine().also { ikev2Engine = it }
+        try {
+            val cfg = IkeV2Engine.Config().apply {
+                server = host; this.user = user; this.pass = pass
+                dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu
+            }
+            val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
+            onUp()
+            tun = buildTunRaw(res.ip, res.mtu, res.dns)
+            releaseBlock()
+            state.value = VpnState.CONNECTED
+            updateNotif(getString(R.string.st_connected) + " • " + host)
+            eng.pump(FileInputStream(tun!!.fileDescriptor), FileOutputStream(tun!!.fileDescriptor))
+        } finally {
+            if (s.killSwitch && !userStop) engageBlock()
+            eng.stop(); ikev2Engine = null
+            runCatching { tun?.close() }; tun = null
+        }
+    }
+
     private fun onConnectedInfo(host: String, s: AppSettings, active: Proto) {
         connectedAt.value = System.currentTimeMillis()
         AppLog.d("Protocol in use: ${active.label}")
         val iso = if (s.server.isBlank() && s.country != Countries.SMART) Countries.isoOf(s.country) else ""
         flagIso.value = iso
-        if (iso.isEmpty()) lookupCountry()        // smart server: ask where the exit IP is
+        if (iso.isEmpty()) lookupCountry()
     }
 
-    /** Best effort: which country is the server in? (through the tunnel, so it answers for the VPN's exit IP) */
     private fun lookupCountry() {
         Thread {
             var waited = 0
@@ -230,7 +243,6 @@ class StarVpnService : VpnService() {
         }.start()
     }
 
-    /** Smart protocol: picks an IP of the DNS pool that has not been rejected yet (null = let the engine resolve). */
     private fun pickIp(host: String): String? {
         var last: String? = null
         for (attempt in 1..8) {
@@ -245,11 +257,6 @@ class StarVpnService : VpnService() {
         return last
     }
 
-    /**
-     * Upload speed through the tunnel in KB/s; -1.0 when the test could not run (then the server is not judged).
-     * Data is sent for ~2.5 s over a socket with a small send buffer; the rate is measured over the last 1.5 s,
-     * after TCP slow start, so it reflects the real upload speed of the path.
-     */
     private fun uploadSpeedKBps(): Double {
         val host = "speed.cloudflare.com"
         var plain: Socket? = null
@@ -276,8 +283,14 @@ class StarVpnService : VpnService() {
         var sent = 0L
         return try {
             val out = conn.outputStream
-            out.write(("POST /__up HTTP/1.1\r\nHost: $host\r\nContent-Type: application/octet-stream\r\n" +
-                    "Content-Length: 8000000\r\nConnection: close\r\n\r\n").toByteArray())
+            out.write(("POST /__up HTTP/1.1
+Host: $host
+Content-Type: application/octet-stream
+" +
+                    "Content-Length: 8000000
+Connection: close
+
+").toByteArray())
             val chunk = ByteArray(8192)
             val t0 = System.nanoTime()
             var markT = -1L
@@ -292,14 +305,13 @@ class StarVpnService : VpnService() {
             if (markT < 0) 0.0
             else ((sent - markBytes) / 1024.0) / maxOf((now - markT) / 1e9, 0.001)
         } catch (e: Exception) {
-            if (sent < 24 * 1024) -1.0 else 0.0     // refused at once = inconclusive; stalled / reset = weak path
+            if (sent < 24 * 1024) -1.0 else 0.0
         } finally {
             watchdog.interrupt()
             runCatching { conn.close() }
         }
     }
 
-    /** Runs after the tunnel is up: a server with a weak upload is dropped and another one of the pool is tried. */
     private fun startSpeedCheck(host: String, s: AppSettings, active: Proto, ip: String) {
         checking.value = true
         Thread {
@@ -323,7 +335,7 @@ class StarVpnService : VpnService() {
                             AppLog.d("Smart: no server reached the minimum speed, the next server will be accepted")
                         }
                     }
-                    engine?.requestStop(); sstpEngine?.requestStop()
+                    engine?.requestStop(); sstpEngine?.requestStop(); ikev2Engine?.requestStop()
                     runCatching { tun?.close() }
                 } else {
                     AppLog.d(if (kbps >= 0) "Upload speed ok (${kbps.toInt()} KB/s, needed ${required.toInt()})" else "Upload speed check skipped (test server not reachable)")
@@ -340,7 +352,6 @@ class StarVpnService : VpnService() {
         AppLog.setDomains(s.domain1, s.domain2, s.server)
         AppLog.clear()
         badIps.clear(); speedLevel = 0; levelRejects = 0; speedRejected = false
-        // link check: LCP echo every third of the time, "dead" after that much silence
         val deadMs = (s.checkSeconds.coerceIn(3, 120)) * 1000
         L2tpIpsecEngine.DEAD_AFTER_MS = deadMs
         L2tpIpsecEngine.ECHO_EVERY_MS = maxOf(1000, deadMs / 3)
@@ -355,7 +366,7 @@ class StarVpnService : VpnService() {
         var authFailSince = 0L
         var backoff = 2000L
         var quickDrops = 0
-        var smartProto = Proto.L2TP                 // Smart protocol: L2TP first, SSTP after repeated failures
+        var smartProto = Proto.L2TP
         var smartFails = 0
         var smartPhaseAt = System.currentTimeMillis()
         if (failed.isEmpty() && s.killSwitch) engageBlock()
@@ -364,12 +375,10 @@ class StarVpnService : VpnService() {
             var authFailed = false
             var upAt = 0L
             val active = if (proto == Proto.SMART) smartProto else proto
-            // SSTP uses only the main domain; L2TP keeps using both (main, then backup) exactly as before
             val attemptHosts = if (active == Proto.SSTP) hosts.take(1) else hosts
             for ((i, host) in attemptHosts.withIndex()) {
                 if (userStop) break
                 AppLog.d("Connecting to $host")
-                // Smart protocol only: choose an IP of the pool ourselves and check its upload speed once connected
                 val smartPick = if (proto == Proto.SMART) pickIp(host) else null
                 val dialHost = if (active != Proto.SSTP && smartPick != null) smartPick else host
                 val checkSpeed = proto == Proto.SMART && smartPick != null &&
@@ -380,10 +389,10 @@ class StarVpnService : VpnService() {
                     if (checkSpeed) startSpeedCheck(host, s, active, smartPick!!) else onConnectedInfo(host, s, active)
                 }
                 try {
-                    if (active == Proto.SSTP) {
-                        connectOnceSstp(host, user, pass, s, markUp, smartPick)
-                    } else {
-                        connectOnce(dialHost, user, pass, s, markUp)
+                    when (active) {
+                        Proto.SSTP -> connectOnceSstp(host, user, pass, s, markUp, smartPick)
+                        Proto.IKEV2 -> connectOnceIkev2(host, user, pass, s, markUp)
+                        else -> connectOnce(dialHost, user, pass, s, markUp)
                     }
                     AppLog.d("Connection ended")
                 } catch (e: AuthFailedException) {
@@ -395,7 +404,7 @@ class StarVpnService : VpnService() {
                 }
                 connectedAt.value = 0L
                 flagIso.value = ""
-                if (connected || authFailed || speedRejected) break      // backup server is only for "cannot connect"
+                if (connected || authFailed || speedRejected) break
             }
             val rejectedRound = speedRejected
             speedRejected = false
@@ -412,13 +421,13 @@ class StarVpnService : VpnService() {
                 }
             }
             if (userStop) break
-            if (rejectedRound) {                         // weak upload: try another server of the pool right away
+            if (rejectedRound) {
                 state.value = VpnState.CONNECTING; updateNotif(getString(R.string.st_connecting))
                 continue
             }
             if (!s.autoReconnect) { if (!connected) failed = "Connection failed"; break }
 
-            if (connected) {                             // dropped after being up: reconnect quickly
+            if (connected) {
                 authFailSince = 0; backoff = 2000L
                 quickDrops = if (System.currentTimeMillis() - upAt < 8000) quickDrops + 1 else 0
                 if (quickDrops >= 3) {
@@ -432,7 +441,7 @@ class StarVpnService : VpnService() {
                 if (authFailSince == 0L) authFailSince = now
                 if (now - authFailSince >= AUTH_RETRY_WINDOW_MS) {
                     failed = "Authentication failed repeatedly for 2 minutes — stopped. Check username/password."
-                    notice.value = 1        // tells the user that the account has expired
+                    notice.value = 1
                     break
                 }
                 AppLog.d("Authentication failed - the old session may still be on the server; retrying (${(AUTH_RETRY_WINDOW_MS - (now - authFailSince)) / 1000}s left)")
@@ -448,7 +457,7 @@ class StarVpnService : VpnService() {
         connectedAt.value = 0L
         flagIso.value = ""
         checking.value = false
-        releaseBlock()      // never leave the user without internet once we have given up
+        releaseBlock()
         if (failed.isNotEmpty()) { AppLog.d("Stopped: $failed"); state.value = VpnState.ERROR }
         else state.value = VpnState.IDLE
         runCatching { stopForeground(true) }
@@ -464,6 +473,7 @@ class StarVpnService : VpnService() {
         userStop = true
         engine?.requestStop()
         sstpEngine?.requestStop()
+        ikev2Engine?.requestStop()
         runCatching { tun?.close() }
         releaseBlock()
         checking.value = false
