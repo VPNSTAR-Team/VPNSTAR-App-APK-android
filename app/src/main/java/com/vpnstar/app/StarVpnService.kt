@@ -34,20 +34,19 @@ enum class VpnState { IDLE, CONNECTING, CONNECTED, ERROR }
 class StarVpnService : VpnService() {
     companion object {
         val state = MutableStateFlow(VpnState.IDLE)
-        val connectedAt = MutableStateFlow(0L)       // when the connection came up (0 = not connected)
-        val flagIso = MutableStateFlow("")           // ISO country code of the server we are connected to
-        val notice = MutableStateFlow(0)             // 1 = the account has expired (login keeps failing)
-        val checking = MutableStateFlow(false)       // Smart protocol: upload-speed check of a new server is running
-        /** Smart protocol: required upload speed (KB/s). It is lowered step by step when no server of the pool reaches it. */
+        val connectedAt = MutableStateFlow(0L)
+        val flagIso = MutableStateFlow("")
+        val notice = MutableStateFlow(0)
+        val checking = MutableStateFlow(false)
         private val SPEED_LEVELS = doubleArrayOf(500.0, 300.0, 100.0, 60.0)
-        private const val TRIES_PER_LEVEL = 3        // servers tried at each level before the requirement is lowered
+        private const val TRIES_PER_LEVEL = 3
         private const val SPEED_TEST_NS = 2_500_000_000L
-        private const val SMART_ROUNDS = 2           // failed rounds before the Smart protocol switches
-        private const val SMART_MAX_MS = 75_000L     // ... or this much time on one protocol
+        private const val SMART_ROUNDS = 2
+        private const val SMART_MAX_MS = 75_000L
         const val ACTION_STOP = "stop"
         private const val CHANNEL = "vpnstar"
         private const val NOTIF_ID = 1
-        private const val AUTH_RETRY_WINDOW_MS = 120_000L   // old session may linger on the server for ~2 min
+        private const val AUTH_RETRY_WINDOW_MS = 120_000L
         private const val AUTH_RETRY_DELAY_MS = 5_000L
     }
 
@@ -55,11 +54,11 @@ class StarVpnService : VpnService() {
     private var engine: L2tpIpsecEngine? = null
     private var sstpEngine: SstpEngine? = null
     private var ikev2Engine: IkeV2Engine? = null
-    private val badIps = HashSet<String>()           // servers of the pool with a weak upload (this session)
+    private val badIps = HashSet<String>()
     @Volatile private var speedRejected = false
     @Volatile private var speedLevel = 0
     @Volatile private var levelRejects = 0
-    private var blockTun: ParcelFileDescriptor? = null   // kill switch: traffic sink while no tunnel is up
+    private var blockTun: ParcelFileDescriptor? = null
     @Volatile private var worker: Thread? = null
     @Volatile private var userStop = false
 
@@ -203,6 +202,7 @@ class StarVpnService : VpnService() {
             val cfg = IkeV2Engine.Config().apply {
                 server = host; this.user = user; this.pass = pass
                 dns1 = s.dns1; dns2 = s.dns2; mtu = s.mtu
+                ikePort = 500; natPort = 4500
             }
             val res = eng.negotiate({ sock -> if (!protect(sock)) throw IOException("protect() failed") }, cfg)
             onUp()
@@ -283,8 +283,14 @@ class StarVpnService : VpnService() {
         var sent = 0L
         return try {
             val out = conn.outputStream
-            out.write(("POST /__up HTTP/1.1\r\nHost: $host\r\nContent-Type: application/octet-stream\r\n" +
-                    "Content-Length: 8000000\r\nConnection: close\r\n\r\n").toByteArray())
+            out.write(("POST /__up HTTP/1.1
+Host: $host
+Content-Type: application/octet-stream
+" +
+                    "Content-Length: 8000000
+Connection: close
+
+").toByteArray())
             val chunk = ByteArray(8192)
             val t0 = System.nanoTime()
             var markT = -1L
